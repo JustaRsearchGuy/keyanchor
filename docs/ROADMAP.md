@@ -23,9 +23,13 @@ signing key.
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** |
+| 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | 📋 planned for 0.2.0 |
+| 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x |
 
-**0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 13 (automatic proofs) and 14 (two
-explorers). Offline checking comes first because it lets an air-gapped machine verify a release end to end.
+**0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 16 (Finder right-click), 13
+(automatic proofs) and 14 (two explorers). Offline checking comes first because it lets an air-gapped machine
+verify a release end to end. 16 and 17 are thin layers over the same CLI: no second implementation, the
+verdicts stay identical. A full Mac app (12) waits until users ask for more than these.
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
