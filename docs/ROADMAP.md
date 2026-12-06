@@ -26,11 +26,12 @@ signing key.
 | 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | 📋 planned for 0.2.0 |
 | 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x |
 | 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile |
+| 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | 📋 planned for 0.2.0 |
 
 **0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 16 (Finder right-click), 13
-(automatic proofs) and 14 (two explorers). Offline checking comes first because it lets an air-gapped machine
-verify a release end to end. 16 and 17 are thin layers over the same CLI: no second implementation, the
-verdicts stay identical. A full Mac app (12) waits until users ask for more than these.
+(automatic proofs), 14 (two explorers) and 19 (whole history). Offline checking comes first because it lets an
+air-gapped machine verify a release end to end. 16 and 17 are thin layers over the same CLI: no second
+implementation, the verdicts stay identical. A full Mac app (12) waits until users ask for more than these.
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
@@ -131,6 +132,21 @@ bundles), it can check the Bitcoin part without internet as well:
 Faking that means mining a real Bitcoin block at full difficulty for every forged anchor. It is reported
 as "proof-of-work checked offline", a notch below an online check, which also confirms the block is part
 of the chain everyone follows.
+
+## 19. Freeze the whole history
+
+Today a countersignature covers file contents: tagged trees and release files, re-hashed with SHA-256. All
+tags can be signed at once (see the [guide](GUIDE.md#sign-every-earlier-release-at-once)), but the commit
+history itself is not covered, and signing thousands of commits one by one would be slow and large.
+
+A new item kind will cover it in one small statement: a SHA-256 Merkle root over every commit reachable from
+a ref, where each commit's leaf hashes its metadata (author, committer, message, parents' leaves) together
+with the SHA-256 manifest of its tree. Git's SHA-1 ids are never what is signed. `verify --history REF`
+recomputes the root and reports the first commit that no longer matches.
+
+Like every anchor it proves "this history existed by block *h*", never an earlier date: Bitcoin cannot be
+backdated in either direction. What it adds is that nobody can later rewrite the past without detection,
+even with SHA-1 collisions or a key broken after the anchor.
 
 ## Not planned
 

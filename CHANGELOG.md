@@ -13,6 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - README opens in plain English (now, the problem, the solution), with a new three-step diagram: today you
   sign the hand-over, later a forger breaks the old key, anyone verifying trusts the earliest Bitcoin block.
 - Clearer first-run text in the guided setup.
+- Guide: sign every earlier release at once (all tags in one countersignature), and what that can and
+  cannot prove. Roadmap: item 19 will freeze the whole commit history.
 - GitHub Action: shorter description, so it can be listed in the GitHub Marketplace (limit 125 characters).
 - Homebrew: install by the full name `JustaRsearchGuy/tap/keyanchor`; the formula's wrapper is now
   executable before completions are generated (the first install failed).

@@ -91,6 +91,20 @@ keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz
 The bundle is untrusted input like any download: it only carries the statements, signatures and Bitcoin
 proofs, and `verify` judges them exactly as it judges a repository's `.keyanchor/` folder.
 
+### Sign every earlier release at once
+
+A project with years of releases can cover all its tags in one signature. `--ref` repeats, so:
+
+```sh
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 $(git tag | sed 's/^/--ref=/')   # bash, zsh
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 (git tag | sed 's/^/--ref=/')    # fish
+```
+
+Each tag's files are re-hashed with SHA-256 and anchored together. This proves the releases existed **by
+today's Bitcoin block**, not on their original dates: nothing can be backdated. From then on nobody can
+change an old release without detection. The full commit history (not only tags) is
+[roadmap item 19](ROADMAP.md#19-freeze-the-whole-history).
+
 ## Show it on GitHub
 
 Add the action to your repository and every push gets a ✅/❌ check with a summary table on the run page:
