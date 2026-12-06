@@ -22,7 +22,10 @@ signing key.
 | 12 | keyanchor for Mac: a small app to see, back up, replace and revoke your keys | 💡 on demand |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
-| 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 planned for 0.2.0 |
+| 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** |
+
+**0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 13 (automatic proofs) and 14 (two
+explorers). Offline checking comes first because it lets an air-gapped machine verify a release end to end.
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
