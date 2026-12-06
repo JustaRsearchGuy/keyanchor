@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## Unreleased
 
+## 0.1.1
+
+Fixes from the first day in public, a clearer README, and a GitHub Action that can be listed in the
+Marketplace.
+
 - Docs: the README leads with setup and a new *Verify a download* section with a table of what each
   result means; details moved to a new user guide (`docs/GUIDE.md`).
 - Docs: a verifier only sees the proofs it is given; a bundle can leave out an earlier binding or
