@@ -13,7 +13,7 @@ header time (header times are not monotonic: a later block may carry an earlier 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 from . import ots
 from .gitmanifest import GitError, file_digest, tree_manifest
@@ -46,6 +46,7 @@ class ChainMember:
     height: int
     time: int
     revoked_height: Optional[int] = None
+    offline: bool = False  # anchor proven by a stored header's proof-of-work only
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Chain:
     members: List[ChainMember] = field(default_factory=list)
     status: str = VERIFIED
     notes: List[str] = field(default_factory=list)
+    order_offline: bool = False  # several key events, heights only claimed offline: the order is not decided
 
     def in_force(self, height: int) -> Optional[ChainMember]:
         governing = None
@@ -120,6 +122,9 @@ def _check_signatures(item: Loaded, all_statements: Dict[str, Loaded], result: S
         github = (s.get("identity") or {}).get("github")
         if github and s.get("classical_key") not in github.get("keys", []):
             result.refute("identity: classical key is not in the embedded GitHub key snapshot")
+        forge = (s.get("identity") or {}).get("forge")
+        if forge and s.get("classical_key") not in forge.get("keys", []):
+            result.refute(f"identity: classical key is not in the embedded {forge.get('host')} key snapshot")
     elif item.type == "rotation":
         predecessor = all_statements.get(str(s.get("predecessor")))
         if _pq_key_of(predecessor) is None:
@@ -141,7 +146,7 @@ def _check_signatures(item: Loaded, all_statements: Dict[str, Loaded], result: S
         check("signer", _pq_key_of(signer), PQ_KEY_TYPES)
 
 
-def _check_anchor(item: Loaded, lookup: Optional[ots.BlockLookup]) -> ots.AnchorResult:
+def _check_anchor(item: Loaded, lookup: Optional[ots.BlockLookup], header: Optional[ots.HeaderSource]) -> ots.AnchorResult:
     if item.ots is None:  # never reached a calendar: only stamping helps, waiting does not
         return ots.AnchorResult("unstamped", detail="no .ots proof; `keyanchor stamp` sends it")
     try:
@@ -150,7 +155,7 @@ def _check_anchor(item: Loaded, lookup: Optional[ots.BlockLookup]) -> ots.Anchor
         return ots.AnchorResult("refuted", detail=f"proof unreadable: {exc}")
     if ts.msg.hex() != item.address:
         return ots.AnchorResult("refuted", detail="proof covers a different digest")
-    return ots.check_anchor(ts, lookup)
+    return ots.check_anchor(ts, lookup, header)
 
 
 def _anchor_status(anchor: ots.AnchorResult) -> str:
@@ -181,7 +186,7 @@ def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementR
 
     def member(item: Loaded) -> ChainMember:
         anchor = results[item.address].anchor
-        return ChainMember(item.address, item.statement["pq_key"], height(item), anchor.time or 0)
+        return ChainMember(item.address, item.statement["pq_key"], height(item), anchor.time or 0, offline=anchor.offline)
 
     chains: List[Chain] = []
     for classical_key, bindings in sorted(bindings_by_key.items()):
@@ -249,6 +254,7 @@ def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementR
 
 
 def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
+    """lookup=None: offline; anchors are then proven by the store's block headers where it has them."""
     statements = store.load_all()
     results: Dict[str, StatementResult] = {}
     for address, item in statements.items():
@@ -258,9 +264,11 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
             result.refute(problem)
         if result.signatures == VERIFIED:
             _check_signatures(item, statements, result)
-        result.anchor = _check_anchor(item, lookup)
+        result.anchor = _check_anchor(item, lookup, store.header if lookup is None else None)
 
     chains = _resolve_chains(statements, results)
+    if any(r.anchor.offline for r in results.values()):
+        _undecided_offline(statements, results, chains)
     members = {m.address: chain for chain in chains for m in chain.members}
     chain_of_key = {chain.classical_key: chain for chain in chains}
 
@@ -300,6 +308,10 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
                 countersigns[item.address] = REFUTED
                 result.notes.append("signer is not part of any resolved key chain")
             continue
+        if chain.order_offline:
+            countersigns[item.address] = UNVERIFIABLE
+            result.notes.append("signer's key chain has several key events: verify online to decide their order")
+            continue
         governing = chain.in_force(result.anchor.height)  # type: ignore[arg-type]  # anchored here
         if governing is None or governing.address != signer:
             countersigns[item.address] = REFUTED
@@ -318,14 +330,33 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
     return Report(results, chains, countersigns, worst(*statuses), statements)
 
 
-def _subject(report: Report, label: str, kind: str, field_name: str, value: str) -> Subject:
-    """Best status among countersignatures whose items carry this digest; refuted if none does."""
+def _undecided_offline(statements: Dict[str, Loaded], results: Dict[str, StatementResult], chains: List[Chain]) -> None:
+    """Offline, an anchor's height is only the proof's claim: headers do not carry it and the proof does not cover
+    it, so anyone can relabel a real anchor to another height of the same difficulty period (or past the table).
+    Proof-of-work still proves that each anchor exists; which of several key events came first (earliest binding,
+    rotations, revocations) is left to an online check. Events whose anchor could not be checked offline count
+    too: they might be the earlier ones."""
+    def counts(address: str) -> bool:
+        return results[address].signatures == VERIFIED and results[address].anchor.status in ("anchored", "unverifiable")
+
+    events = [a for a, item in statements.items() if item.type in ("rotation", "revocation") and counts(a)]
+    for chain in chains:
+        bindings = [a for a, item in statements.items() if item.type == "binding" and not item.problems
+                    and item.statement["classical_key"] == chain.classical_key and counts(a)]
+        if len(bindings) + len(events) > 1:
+            chain.order_offline = True
+            chain.status = worst(chain.status, UNVERIFIABLE)
+            chain.notes.append("several key events checked offline only: verify online to decide their order")
+
+
+def covering_subject(report: Report, label: str, kind: str, matches: Callable[[dict], bool]) -> Subject:
+    """Best status among countersignatures with an item of this kind that matches; refuted if none does."""
     covering: List[str] = []
     names: List[str] = []
     for address, status in report.countersigns.items():
         loaded = report.loaded[address]
         for entry in [] if loaded.problems else loaded.statement["items"]:
-            if entry.get("kind") == kind and entry.get(field_name) == value:
+            if entry.get("kind") == kind and matches(entry):
                 covering.append(status)
                 anchor = report.statements[address].anchor
                 name = entry.get("name") or entry.get("ref")
@@ -348,7 +379,7 @@ def check_subjects(report: Report, files: Sequence[str], refs: Sequence[str], re
         except OSError as exc:
             subjects.append(Subject(label, UNVERIFIABLE, [f"cannot read: {exc.strerror or exc}"]))
             continue
-        subjects.append(_subject(report, label, "file", "sha256", digest))
+        subjects.append(covering_subject(report, label, "file", lambda entry: entry.get("sha256") == digest))
     for ref in refs:
         try:
             commit, tree_sha256, _ = tree_manifest(repo, ref)
@@ -356,7 +387,8 @@ def check_subjects(report: Report, files: Sequence[str], refs: Sequence[str], re
             subjects.append(Subject(f"ref {ref}", UNVERIFIABLE, [str(exc)]))
             continue
         # Matched by SHA-256 tree content, never by the SHA-1 commit id.
-        subjects.append(_subject(report, f"ref {ref} · commit {commit[:12]}", "git-tree", "tree_sha256", tree_sha256))
+        subjects.append(covering_subject(report, f"ref {ref} · commit {commit[:12]}", "git-tree",
+                                         lambda entry: entry.get("tree_sha256") == tree_sha256))
     return subjects
 
 

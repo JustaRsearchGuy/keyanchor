@@ -2,7 +2,8 @@
 # Body of the keyanchor GitHub Action: verify, write the job summary, map the verdict to a check result.
 set -uo pipefail
 KA="python3 $GITHUB_ACTION_PATH/bin/keyanchor"
-args=(--dir "$KA_DIR" verify --explorer "$KA_EXPLORER")
+args=(--dir "$KA_DIR" verify)
+while IFS=$' \t\r' read -r url; do [ -n "$url" ] && args+=(--explorer "$url"); done <<< "$KA_EXPLORER"  # trims blanks, CR
 while IFS= read -r ref; do [ -n "$ref" ] && args+=(--ref "$ref"); done <<< "$KA_REFS"
 while IFS= read -r file; do [ -n "$file" ] && args+=(--file "$file"); done <<< "$KA_FILES"
 

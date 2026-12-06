@@ -34,6 +34,11 @@ jobs:
 
       - name: Test
         run: python -m unittest discover -s tests -t . -v
+      - name: Touch ID helper (build and test; Secure Enclave and Touch ID themselves need a real Mac)
+        if: runner.os == 'macOS'
+        run: |
+          swift build -c release --package-path macos/unlock
+          swift test --package-path macos/unlock
       - name: Build and install the package
         run: |
           python -m pip wheel . --no-deps -w dist

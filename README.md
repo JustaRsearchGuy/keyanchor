@@ -72,7 +72,7 @@ instead of replacing it (or its Keychain options), and keyanchor finds it by its
 | Platform | Status |
 |---|---|
 | macOS | ✅ supported and tested in CI; OpenSSH 10.6 from Homebrew as above |
-| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution or Homebrew on Linux (some distributions still ship 10.5). [Built from source](scripts/build-openssh.sh) it handles Ed25519 SSH keys only; put its folder first in `PATH` or set `KEYANCHOR_SSH_KEYGEN` |
+| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution or Homebrew on Linux (some distributions still ship 10.5). [Built from source](scripts/build-openssh.sh): put its folder first in `PATH` or set `KEYANCHOR_SSH_KEYGEN` |
 | Windows | ⏳ not yet: Microsoft's OpenSSH for Windows is still older than 10.6. Use WSL (Linux on Windows) meanwhile; native support and Windows Hello are on the [roadmap](docs/ROADMAP.md) |
 
 Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run `bin/keyanchor` from a
@@ -121,11 +121,14 @@ Or the short name: `ka`.
 
 The first time, it walks you through everything: your GitHub username, a new post-quantum key, the
 backup, the Bitcoin timestamp. Afterwards the same command opens a menu: check your status, sign a
-release, make a release bundle, back up, replace or revoke your key. Arrow keys or numbers; `q` quits.
+release, make a release bundle, back up your key, Touch ID and Finder right-click on a Mac, replace or revoke
+your key. Arrow keys or numbers; `q` quits.
 
 Keep a recoverable backup of the new private key and its passphrase; the menu offers one. Only the public
 proof folder, `.keyanchor/`, belongs in Git. When the status says **waiting for Bitcoin**, come back in a few hours
 and choose *Check my status* (or run `keyanchor upgrade`) to collect the Bitcoin proof. No wallet, no coins.
+On GitHub, the Action can do that for you and open a pull request
+([how](docs/GUIDE.md#fetch-the-bitcoin-proofs-automatically)).
 
 ## Verify a download
 
@@ -153,7 +156,7 @@ To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in 
 
 ## Learn more
 
-[Use without the menu](docs/GUIDE.md#use-without-the-menu) · [Password managers](docs/GUIDE.md#use-with-your-password-manager) · [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) · [GitHub Action](docs/GUIDE.md#show-it-on-github) · [How the proof works](docs/GUIDE.md#how-it-works) · [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) · [Trust and network](docs/GUIDE.md#trust-and-network) · [Roadmap](docs/ROADMAP.md)
+[Use without the menu](docs/GUIDE.md#use-without-the-menu) · [Password managers](docs/GUIDE.md#use-with-your-password-manager) · [Touch ID](docs/GUIDE.md#touch-id-on-a-mac) · [Finder right-click](docs/GUIDE.md#right-click-in-finder) · [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) · [Freeze the commit history](docs/GUIDE.md#freeze-the-whole-commit-history) · [GitHub Action](docs/GUIDE.md#show-it-on-github) · [How the proof works](docs/GUIDE.md#how-it-works) · [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) · [Trust and network](docs/GUIDE.md#trust-and-network) · [Roadmap](docs/ROADMAP.md)
 
 ## Contributing
 

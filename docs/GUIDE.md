@@ -14,6 +14,13 @@ keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
 git add .keyanchor && git commit -m "keyanchor: bind post-quantum key"
 ```
 
+Not on GitHub? Your profile page on GitLab, Codeberg, Forgejo or Gitea (also self-hosted) works the same:
+
+```sh
+keyanchor init --forge https://codeberg.org/YOUR_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
+git add .keyanchor && git commit -m "keyanchor: bind post-quantum key"
+```
+
 **Then:** back up the new key and its passphrase (`init` reminds you too):
 
 ```sh
@@ -59,8 +66,15 @@ gives scripts the same rows; `--details` adds the per-statement technical report
 |---|---|
 | `0` | verified |
 | `1` | refuted — a signature, proof or rule failed, or nothing covers the content you asked about |
-| `2` | unverifiable (offline, explorer unreachable, an undecidable tie) or usage error |
+| `2` | unverifiable (explorer unreachable, offline without stored block headers, an undecidable tie) or usage error |
 | `3` | pending — waiting for Bitcoin; run `keyanchor upgrade` |
+
+**Without internet:** `keyanchor verify --offline` checks the Bitcoin part with the block headers that
+`keyanchor upgrade` stores in `.keyanchor/headers/` (commit them with the rest) and that release bundles
+carry: the proof must lead to the header, and the header must carry real proof-of-work at Bitcoin's
+difficulty. Results say "proof-of-work checked offline". If the order of several key events matters (a
+second binding, a rotation, a revocation), offline verification says so and leaves that to an online
+check. `keyanchor bundle --v1` writes a bundle without headers for verifiers older than 0.2.0.
 
 Use `--no-stamp` on a signing command to defer the calendar submission. Run `keyanchor stamp` later, then `keyanchor upgrade` to retrieve the completed proof.
 
@@ -86,14 +100,105 @@ logins keep using your usual `ssh`. Do not put `ssh-mldsa44-ed25519` into a shar
 Apple's built-in `ssh` (or another older client) reads it: it stops at algorithms it does not know, even
 for unrelated hosts. Keep such settings in a separate config file that only OpenSSH 10.6 uses.
 
-The **new post-quantum key** defaults to a passphrase-protected file. A password manager is optional.
-With a connected 1Password CLI, `keyanchor backup` uploads the file as a Document. Save the
-passphrase separately in the item. Manual mode prints instructions; you must copy the file yourself.
+The **new post-quantum key** defaults to a passphrase-protected file. Back it up with the menu's
+*Back up my key*, or directly. Copy the key text to the clipboard and paste it into a note in any
+password manager:
+
+```sh
+keyanchor backup --copy
+```
+
+Or save a checked copy on a USB stick or in a folder:
+
+```sh
+keyanchor backup --to /Volumes/USB
+```
+
+Plain `keyanchor backup` shows the key file, with the steps to add it to a password manager as a file.
+
+The key text (about 58 lines) is still locked by the passphrase, so any password manager works, also
+those without file uploads: Apple Passwords (in an entry's notes), Bitwarden, KeePassXC, Proton Pass,
+1Password. Save the passphrase in the same item. After you press Enter, keyanchor clears the clipboard if
+it still holds the key. Optional: `keyanchor backup --1password` saves the file with a connected
+1Password CLI (`op`).
+
+To get the key back on a new computer, paste the key text:
+
+```sh
+keyanchor restore
+```
+
+or restore a folder backup:
+
+```sh
+keyanchor restore --from /Volumes/USB/id_mldsa44_ed25519
+```
+
+Restore repairs what notes apps do to the text (line breaks, indents), checks the passphrase, never
+overwrites an existing key, and says whether the key is one of the keys in `.keyanchor/`.
 
 For approval on each use through OpenSSH, load the new key into an agent from OpenSSH 10.6 or newer
 (with Homebrew: `/opt/homebrew/opt/openssh/bin/ssh-agent` and `/opt/homebrew/opt/openssh/bin/ssh-add -c`;
 macOS's built-in agent cannot hold this key type) and give keyanchor the public file via
 `--pq ~/.ssh/id_mldsa44_ed25519.pub`. `-c` needs an `ssh-askpass` program to show the prompt.
+
+### Touch ID on a Mac
+
+Instead of typing the passphrase, sign with your fingerprint (or Apple Watch, or the login password).
+Turn it on (or in the menu: *Touch ID unlock*):
+
+```sh
+keyanchor unlock on
+```
+
+`keyanchor unlock status` shows whether it is on; `keyanchor unlock off` goes back to a passphrase you choose.
+
+Turning it on gives the key a long random passphrase that nobody types and locks it in the Mac's Secure
+Enclave; signing then asks for Touch ID and hands it to `ssh-keygen`. Your existing backup (the key file and
+the passphrase you had) stays valid: re-encrypting changes how the file is locked, not the key, so keep that
+backup for a new Mac. A backup made while Touch ID is on asks for a backup passphrase and saves a copy
+locked with it (one Touch ID), because the key file itself then opens only on this Mac.
+The lock lives in `~/.config/keyanchor/unlock/`, never in a repository. Signatures do
+not change at all. Homebrew installs the small `keyanchor-unlock` helper this needs; other installs keep
+the passphrase prompt.
+
+### Right-click in Finder
+
+Sign or check any file from Finder's right-click menu. In the project that holds your `.keyanchor/` folder
+(or in the menu: *Finder right-click*):
+
+```sh
+keyanchor finder on
+```
+
+Then right-click a file → **Quick Actions** → **Sign with keyanchor** or **Verify with keyanchor**. Selecting
+several files signs them together.
+
+- **Sign with keyanchor** signs the file with your post-quantum key (Touch ID, if it is on; otherwise a
+  dialog asks for the key's passphrase), sends the signature to Bitcoin and saves the proof next to it as
+  `FILE.keyanchor`. Send both files. The proof holds your key chain and this file's signature only: not
+  the names of other files you signed. The signature is also added to your `.keyanchor/` folder.
+- Bitcoin confirms it in 1–3 hours. Then choose **Sign with keyanchor** on the same file again: it signs
+  nothing new, fetches the Bitcoin proof and updates `FILE.keyanchor`.
+- **Verify with keyanchor** checks the file against the `FILE.keyanchor` next to it, exactly like
+  `keyanchor verify --bundle FILE.keyanchor --file FILE`. A notification shows the result; a changed
+  file or a forged proof shows an alert. macOS lists these notifications under *Script Editor*: close
+  them with ✕, because clicking one opens Script Editor (then just press Cancel).
+
+Anyone can check the two files without a Mac:
+
+```sh
+keyanchor verify --bundle contract.pdf.keyanchor --file contract.pdf
+```
+
+If the actions do not show up, tick them in System Settings → Keyboard → Keyboard Shortcuts → Services →
+Files and Folders, or in System Settings → General → Login Items & Extensions → Finder.
+`keyanchor finder status` shows whether they are installed and which `.keyanchor/` folder signing adds to.
+Run `keyanchor finder on` again after you move that folder. To remove both actions:
+
+```sh
+keyanchor finder off
+```
 
 ## Ship the proof with your releases
 
@@ -136,8 +241,30 @@ keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 (git tag | sed 's/^/--ref=/
 
 Each tag's files are re-hashed with SHA-256 and anchored together. This proves the releases existed **by
 today's Bitcoin block**, not on their original dates: nothing can be backdated. From then on nobody can
-change an old release without detection. The full commit history (not only tags) is
-[roadmap item 19](ROADMAP.md#19-freeze-the-whole-history).
+change an old release without detection. To cover every commit, not only tags, see the next section.
+
+### Freeze the whole commit history
+
+One countersignature can cover every commit reachable from a branch: each commit's message, author,
+committer, dates, signatures, files and parents, hashed with SHA-256 only (git's SHA-1 ids are never
+signed). For a typical project it takes a second or two:
+
+```sh
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --history main
+```
+
+Anyone with a full clone can check it later:
+
+```sh
+keyanchor verify --history main
+```
+
+New commits on top are fine: `verify` stays green and says how many newer commits are not countersigned
+yet. Countersign again whenever you like; each signature covers everything below its tip. If anyone
+rewrites an older commit (a reworded message, a changed file, another author date, merge parents in
+another order, a dropped commit), `verify` fails and names the first commit that changed. A shallow clone
+cannot be checked; run `git fetch --unshallow` first. Like every anchor, this proves the history existed
+by today's Bitcoin block, not on its original dates.
 
 ## Show it on GitHub
 
@@ -152,7 +279,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.1.1
+      - uses: JustaRsearchGuy/keyanchor@v0.2.0
         # with:
         #   refs: HEAD               # also require this commit's tree to be countersigned
         #   files: dist/app.tar.gz   # or these release files
@@ -166,8 +293,54 @@ Then show the badge in your README:
 
 Pending proofs (the first hours after stamping) pass with a warning; set `fail-on-pending: true` to make
 them fail. The action builds a post-quantum `ssh-keygen` from the pinned, checksum-verified OpenSSH
-release (build time varies) because runner images do not ship one yet. That build checks Ed25519 SSH
-keys only, so the action currently supports bindings made with an Ed25519 key.
+release (build time varies) because runner images do not ship one yet. It works with Ed25519, ECDSA and RSA
+SSH keys.
+
+### Fetch the Bitcoin proofs automatically
+
+A fresh timestamp waits a few hours for Bitcoin. Instead of coming back to run `keyanchor upgrade`, let
+the action do it on a schedule. When a proof is finished it opens a pull request with the updated
+`.keyanchor/` files (from the branch `keyanchor/bitcoin-proofs`); you review and merge it.
+
+```yaml
+# .github/workflows/keyanchor-upgrade.yml
+name: keyanchor upgrade
+on:
+  schedule:
+    - cron: "17 */4 * * *"   # every 4 hours
+  workflow_dispatch:         # plus a "Run workflow" button
+permissions:
+  contents: write            # push the proof branch
+  pull-requests: write       # open the pull request
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: JustaRsearchGuy/keyanchor@v0.2.0
+        with:
+          mode: upgrade
+```
+
+One repository setting is needed once: Settings → Actions → General → Workflow permissions → tick
+"Allow GitHub Actions to create and approve pull requests".
+
+What each run does:
+
+- New proofs: it commits them as `github-actions[bot]`, pushes `keyanchor/bitcoin-proofs` and opens a pull
+  request into the branch it ran on (the default branch for scheduled runs). If that pull request is
+  still open, the run updates it instead of opening a second one.
+- Nothing new, or proofs still waiting for Bitcoin: no commit, no pull request, just a line in the job
+  summary.
+- A calendar or block explorer is down: a warning, not a failed run. The next run tries again.
+
+The output `status` is `upgraded`, `pending`, `unchanged` or `error`; `pull-request` is the pull request's
+address.
+
+A pull request opened with the job's own token does not start other workflows, so the keyanchor check
+above does not run on it by itself. Close and reopen the pull request to start the checks, or pass a
+personal access token or GitHub App token as `token:` instead. GitHub also pauses scheduled workflows in
+public repositories with no activity for 60 days; one click on "Enable workflow" starts them again.
 
 ## How it works
 
@@ -216,8 +389,9 @@ Byte-level format and the full algorithm: [Specification](SPEC.md).
 |---|---|---|
 | Stamping | the 4 public OpenTimestamps calendars | ≥ 2 must answer; the hash you send is blinded with a random nonce |
 | Upgrading | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com` | a failing calendar is skipped, not fatal |
-| Block headers | one Esplora API (`--explorer`, default blockstream.info) | a lying explorer can mislead you; for high stakes point `--explorer` at an Esplora server (for example electrs) on your own node (`http://localhost` allowed) |
-| GitHub keys | `api.github.com` / `github.com` | only with `--github` or `--live-github` |
+| Block headers | two Esplora APIs that must agree (default blockstream.info and mempool.space; `--explorer`, repeatable) | one lying or down explorer makes a check unverifiable, never passes a false anchor; for high stakes give only an Esplora server (for example electrs) on your own node (`--explorer http://localhost:3002/api`) |
+| Offline | the block headers stored in `.keyanchor/headers/` or the bundle | `verify --offline`: proof-of-work at Bitcoin's difficulty, no network at all |
+| Published keys | `api.github.com` / `github.com`, or the `--forge` host | only with `--github`, `--forge` or `--live-github` |
 | GitHub Action | `cdn.openbsd.org` | downloads the pinned, checksum-verified OpenSSH source |
 
 Normal stamping sends the calendars a blinded digest. File contents stay local. Optional 1Password

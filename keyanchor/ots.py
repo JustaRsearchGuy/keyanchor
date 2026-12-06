@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
+from . import headers
+
 HEADER_MAGIC = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94"
 FILE_VERSION = 1
 TAG_PENDING = bytes.fromhex("83dfe30d2ef90c8e")
@@ -52,6 +54,8 @@ CALENDAR_HOST_PATTERNS: Tuple[str, ...] = (
     "*.calendar.catallaxy.com",
 )
 DEFAULT_EXPLORER = "https://blockstream.info/api"
+# Independent operators; online verification needs both to report the same block (roadmap item 14).
+DEFAULT_EXPLORERS = (DEFAULT_EXPLORER, "https://mempool.space/api")
 USER_AGENT = "keyanchor/0.1"
 _URI_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._\-/]*)?$")
 
@@ -59,6 +63,7 @@ Op = Tuple[int, Optional[bytes]]
 Post = Callable[[str, bytes], Optional[bytes]]
 Get = Callable[[str], Optional[bytes]]
 BlockLookup = Callable[[int], Tuple[bytes, int]]
+HeaderSource = Callable[[int], Optional[bytes]]  # height -> stored 80-byte block header, or None
 
 
 class OtsError(Exception):
@@ -349,20 +354,68 @@ def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = C
     return upgraded, errors
 
 
+def _block_hash_at(base: str, height: int) -> str:
+    raw = _http("GET", f"{base}/block-height/{height}", accept="text/plain") or b""
+    block_hash = raw.decode("ascii", "replace").strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", block_hash):
+        raise OtsError(f"explorer returned no block hash for height {height}")
+    return block_hash
+
+
 def esplora_lookup(base: str = DEFAULT_EXPLORER) -> BlockLookup:
+    """Merkle root and time of the block at a height. Explorers are untrusted input: any malformed answer is an
+    OtsError (unverifiable), never a crash that a CI job would read as a failed check."""
     seen: Dict[int, Tuple[bytes, int]] = {}  # one proof often has several attestations for the same block
 
     def lookup(height: int) -> Tuple[bytes, int]:
         if height in seen:
             return seen[height]
-        block_hash = (_http("GET", f"{base}/block-height/{height}", accept="text/plain") or b"").decode().strip()
-        if not re.fullmatch(r"[0-9a-f]{64}", block_hash):
-            raise OtsError(f"explorer returned no block hash for height {height}")
-        block = json.loads((_http("GET", f"{base}/block/{block_hash}", accept="application/json") or b"{}").decode())
-        seen[height] = (bytes.fromhex(block["merkle_root"])[::-1], int(block["timestamp"]))
+        block_hash = _block_hash_at(base, height)
+        try:
+            block = json.loads((_http("GET", f"{base}/block/{block_hash}", accept="application/json") or b"{}")
+                               .decode("utf-8"))
+            root, block_time = block["merkle_root"], block["timestamp"]
+            if not isinstance(root, str) or not isinstance(block_time, int) or len(root) != 64:
+                raise ValueError("unexpected field types")
+            seen[height] = (bytes.fromhex(root)[::-1], block_time)
+        except (ValueError, KeyError, TypeError) as exc:  # JSON, UTF-8 and hex errors are ValueErrors
+            raise OtsError(f"explorer returned an unusable answer for block {height}: {exc}") from None
         return seen[height]
 
     return lookup
+
+
+def agreeing(lookups: Sequence[Tuple[str, BlockLookup]]) -> BlockLookup:
+    """One lookup over several explorers that must all answer, and answer alike: a single lying or broken
+    explorer can then make a check unverifiable, never make a false anchor look valid."""
+    def lookup(height: int) -> Tuple[bytes, int]:
+        answers = []
+        for name, single in lookups:
+            try:
+                answers.append(single(height))
+            except (OtsError, KeyError, ValueError, TypeError) as exc:
+                raise OtsError(f"{name}: {exc}") from None
+        if len({root for root, _ in answers}) > 1:
+            raise OtsError(f"block explorers disagree about block {height}")
+        return answers[0]
+
+    return lookup
+
+
+def esplora_header(base: str = DEFAULT_EXPLORER) -> HeaderSource:
+    """The 80-byte header of the block at a height; it must hash to the block hash the explorer names."""
+    def header(height: int) -> Optional[bytes]:
+        block_hash = _block_hash_at(base, height)
+        try:
+            raw = bytes.fromhex((_http("GET", f"{base}/block/{block_hash}/header", accept="text/plain") or b"")
+                                .decode("ascii"))
+        except ValueError:  # not ASCII, not hex
+            raise OtsError(f"explorer returned no header for block {height}") from None
+        if headers.block_hash(raw)[::-1].hex() != block_hash:
+            raise OtsError(f"explorer's header for block {height} does not hash to its block hash")
+        return raw
+
+    return header
 
 
 @dataclass
@@ -371,23 +424,25 @@ class AnchorResult:
     time: Optional[int] = None  # block header time: display only, not monotonic across blocks
     height: Optional[int] = None  # block height: the only sound order between anchors
     detail: str = ""
+    offline: bool = False  # anchored by stored headers' proof-of-work, not confirmed by a block explorer
 
 
-def check_anchor(ts: Timestamp, lookup: Optional[BlockLookup]) -> AnchorResult:
-    """Earliest Bitcoin block proven for the digest. lookup=None means offline."""
+def check_anchor(ts: Timestamp, lookup: Optional[BlockLookup], header: Optional[HeaderSource] = None) -> AnchorResult:
+    """Earliest Bitcoin block proven for the digest. lookup=None means offline; then stored headers
+    (header(height) -> 80 bytes or None) can still prove it by proof-of-work."""
     bitcoin = [(msg, a.height()) for msg, a in ts.all_attestations() if a.tag == TAG_BITCOIN]
     pending = [a for _, a in ts.all_attestations() if a.tag == TAG_PENDING]
     if not bitcoin:
         if pending:
             return AnchorResult("pending", detail="calendar promise only; run `keyanchor upgrade`")
         return AnchorResult("missing", detail="no attestations")
-    if lookup is None:
-        heights = ", ".join(str(h) for _, h in bitcoin)
-        return AnchorResult("unverifiable", detail=f"offline; Bitcoin block(s) {heights} not checked")
-    blocks: List[Tuple[int, int]] = []
     for msg, height in bitcoin:
         if len(msg) != 32:
             return AnchorResult("refuted", detail=f"block {height}: attested message is not 32 bytes")
+    if lookup is None:
+        return _check_offline(bitcoin, header)
+    blocks: List[Tuple[int, int]] = []
+    for msg, height in bitcoin:
         try:
             merkle_root, block_time = lookup(height)
         except (OtsError, KeyError, ValueError) as exc:
@@ -397,3 +452,26 @@ def check_anchor(ts: Timestamp, lookup: Optional[BlockLookup]) -> AnchorResult:
         blocks.append((height, block_time))
     height, block_time = min(blocks)
     return AnchorResult("anchored", time=block_time, height=height, detail=f"Bitcoin block {height}")
+
+
+def _check_offline(bitcoin: List[Tuple[bytes, int]], header: Optional[HeaderSource]) -> AnchorResult:
+    """Every attested block needs its stored header to pass headers.check; a header that fails proves
+    nothing either way (only a block explorer can refute), so the result is then unverifiable."""
+    heights = ", ".join(str(h) for _, h in bitcoin)
+    if header is None:
+        return AnchorResult("unverifiable", detail=f"offline; Bitcoin block(s) {heights} not checked")
+    blocks: List[Tuple[int, int]] = []
+    notes = set()
+    for msg, height in bitcoin:
+        raw = header(height)
+        if raw is None:
+            return AnchorResult("unverifiable", detail=f"offline; Bitcoin block {height} not checked: no stored block "
+                                                       "header (`keyanchor upgrade` saves it)")
+        ok, note = headers.check(raw, height, msg)
+        if not ok:
+            return AnchorResult("unverifiable", detail=f"offline; {note}")
+        blocks.append((height, headers.time_of(raw)))
+        notes.update([note] if note else [])
+    height, block_time = min(blocks)
+    detail = f"Bitcoin block {height} · proof-of-work checked offline" + (f" ({'; '.join(sorted(notes))})" if notes else "")
+    return AnchorResult("anchored", time=block_time, height=height, detail=detail, offline=True)

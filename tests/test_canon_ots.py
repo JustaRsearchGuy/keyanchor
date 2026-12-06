@@ -157,6 +157,68 @@ class OtsTest(unittest.TestCase):
             self.assertEqual([lookup(42), lookup(42)], [(bytes.fromhex(root)[::-1], 7)] * 2)
         self.assertEqual(len(asked), 2)  # block hash + header once, not again for the second attestation
 
+    def test_two_explorers_must_agree(self):
+        # Roadmap 14: one lying or broken explorer can make a check unverifiable, never pass a false anchor.
+        ts = ots.Timestamp(DIGEST)
+        leaf = ts.add_op((ots.OP_SHA256, None))
+        leaf.attestations.append(ots.Attestation.bitcoin(42))
+        honest = lambda h: (leaf.msg, 1_700_000_000)
+        liar = lambda h: (b"\x00" * 32, 1_700_000_000)
+
+        def down(height):
+            raise ots.OtsError("explorer returned no block hash for height 42")
+
+        self.assertEqual(ots.check_anchor(ts, ots.agreeing([("a", honest), ("b", honest)])).status, "anchored")
+        result = ots.check_anchor(ts, ots.agreeing([("a", honest), ("b", liar)]))
+        self.assertEqual((result.status, result.detail), ("unverifiable", "block 42: block explorers disagree about block 42"))
+        result = ots.check_anchor(ts, ots.agreeing([("a", honest), ("mempool.space", down)]))
+        self.assertEqual(result.status, "unverifiable")
+        self.assertIn("mempool.space", result.detail)
+        self.assertEqual(ots.check_anchor(ts, ots.agreeing([("a", liar), ("b", liar)])).status, "refuted")
+
+    def test_verify_asks_both_default_explorers(self):
+        from keyanchor import cli
+        asked = []
+        with mock.patch.object(ots, "esplora_lookup", side_effect=lambda base: asked.append(base) or (lambda h: (b"", 0))), \
+                mock.patch.object(cli, "verify_store"):
+            cli._verify_online(None, None)
+            self.assertEqual(asked, list(ots.DEFAULT_EXPLORERS))
+            asked.clear()
+            cli._verify_online(None, ["http://mynode:3002/api"])  # your own node: only that one
+        self.assertEqual(asked, ["http://mynode:3002/api"])
+
+    def fake_explorer(self, block_body, height_body=None, header_body=b""):
+        block_hash = "ab" * 32
+
+        def fake_http(method, url, body=None, accept=""):
+            if "/block-height/" in url:
+                return block_hash.encode() if height_body is None else height_body
+            return header_body if url.endswith("/header") else block_body
+        return mock.patch.object(ots, "_http", fake_http)
+
+    def test_malformed_explorer_answers_are_unverifiable_never_a_crash(self):
+        # Review finding: `[]` or null fields raised TypeError; the Action read the traceback as "refuted".
+        ts = ots.Timestamp(DIGEST)
+        ts.attestations.append(ots.Attestation.bitcoin(42))
+        for body in (b"[]", b"null", b'{"merkle_root": null, "timestamp": 1}', b'{"timestamp": 1}',
+                     b'{"merkle_root": "zz", "timestamp": 1}', b'{"merkle_root": "' + b"11" * 32 + b'", "timestamp": "7"}',
+                     b"\xff\xfe", b"not json"):
+            with self.fake_explorer(body):
+                result = ots.check_anchor(ts, ots.agreeing([("x", ots.esplora_lookup("https://x.example/api"))]))
+            self.assertEqual(result.status, "unverifiable", body)
+        with self.fake_explorer(b"{}", height_body=b"\xff" * 64):
+            with self.assertRaises(ots.OtsError):
+                ots.esplora_lookup("https://x.example/api")(42)
+
+    def test_a_header_must_hash_to_the_explorers_block_hash(self):
+        from tests.test_headers import H978942, H978999
+        real = ots.headers.block_hash(H978942)[::-1].hex().encode()
+        with self.fake_explorer(b"", height_body=real, header_body=H978942.hex().encode()):
+            self.assertEqual(ots.esplora_header("https://x.example/api")(978_942), H978942)
+        for body in (H978999.hex().encode(), b"\xff\xfe", b"zz"):  # another block's header, not ASCII, not hex
+            with self.fake_explorer(b"", height_body=real, header_body=body), self.assertRaises(ots.OtsError):
+                ots.esplora_header("https://x.example/api")(978_942)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,9 +11,9 @@ import sys
 import time
 from typing import Callable, List, Optional
 
-from . import __version__, cli, ots, render
+from . import __version__, cli, finder, ots, render, unlock
 from .cli import (DEFAULT_PQ_KEY, HANDLED_ERRORS, CliError, _home, _upgrade_all, cmd_backup, cmd_bundle,
-                  cmd_countersign, cmd_init, cmd_revoke, cmd_rotate, cmd_verify)
+                  cmd_countersign, cmd_finder, cmd_init, cmd_revoke, cmd_rotate, cmd_unlock, cmd_verify)
 from .prompt import Cancelled, ask, choose, confirm
 from .ssh import SshError, parse_public_key
 from .store import Loaded, Store
@@ -52,8 +52,7 @@ def _has_binding(store: Store) -> bool:
 
 def _memory_file() -> str:
     """Where the guided setup remembers the user's proof folder (a local path, nothing else)."""
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "keyanchor", "store")
+    return os.path.join(unlock.config_dir(), "store")
 
 
 def _remember(store_dir: str) -> None:
@@ -110,14 +109,19 @@ def _onboard(args: argparse.Namespace, store: Store) -> int:
     if not existing:
         render.say(sys.stdout, None, "a new post-quantum key is created; choose a passphrase you will not forget")
     print()
-    cmd_init(argparse.Namespace(dir=args.dir, github=user, github_source="auto", classical=None,
+    cmd_init(argparse.Namespace(dir=args.dir, github=user, forge=None, github_source="auto", classical=None,
                                 pq=pq_path if existing else None, gen_pq=None if existing else pq_path,
                                 comment=None, claim=None, no_stamp=False, banner=False, hints=False))
     _remember(args.dir)
     if not existing:
         print()
-        if confirm("Back up the new key in your password manager now?", default=True):
-            cmd_backup(argparse.Namespace(key=pq_path, manual=False))
+        _offer_backup(pq_path)
+        if unlock.helper() and confirm("Sign with Touch ID instead of typing the passphrase?", default=True):
+            try:
+                cmd_unlock(argparse.Namespace(key=pq_path, action="on"))
+            except HANDLED_ERRORS as exc:  # the binding is done; Touch ID can be turned on later
+                render.say(sys.stderr, UNVERIFIABLE, f"Touch ID not turned on: {exc}")
+                render.say(sys.stdout, None, "later: `keyanchor` → Touch ID unlock")
     print()
     render.say(sys.stdout, PENDING, "done for now: Bitcoin confirms your link in a few hours")
     render.say(sys.stdout, None, "keep .keyanchor/ with your project (commit it) so anyone can verify you")
@@ -126,8 +130,8 @@ def _onboard(args: argparse.Namespace, store: Store) -> int:
 
 
 ACTIONS = ("Check my status", "Sign a release", "Make a release bundle", "Back up my key",
-           "Replace my key", "Revoke my key", "Quit")
-REVOKE, QUIT = 5, 6
+           "Replace my key", "Revoke my key")
+REVOKE = 5
 
 
 def _menu(args: argparse.Namespace, store: Store) -> int:
@@ -138,15 +142,23 @@ def _menu(args: argparse.Namespace, store: Store) -> int:
             print()
         first = False
         _header(args, store)
+        actions, handlers = list(ACTIONS), list(steps)
+        touch = _touch_key(store)
+        if touch:  # macOS with the helper only, last before Quit, so every other number is the same everywhere
+            actions.append(f"Touch ID unlock ({'on' if unlock.is_on(touch) else 'off'})")
+            handlers.append(_touch_id)
+            actions.append(f"Finder right-click ({'on' if finder.is_on() else 'off'})")
+            handlers.append(_finder)
+        actions.append("Quit")
         try:
-            pick = choose("What do you want to do?", ACTIONS, danger=(REVOKE,), silent=(QUIT,))
+            pick = choose("What do you want to do?", actions, danger=(REVOKE,), silent=(len(handlers),))
         except Cancelled:  # q or Esc on the menu itself: just leave
             return 0
-        if pick == QUIT:
+        if pick == len(handlers):
             return 0
         print()
         try:
-            steps[pick](args, store)
+            handlers[pick](args, store)
         except (Cancelled, KeyboardInterrupt):  # a step given up halfway: back to the menu, nothing written
             print()
             render.say(sys.stdout, None, "cancelled · back to the menu")
@@ -184,7 +196,9 @@ def _header(args: argparse.Namespace, store: Store) -> None:
              "anchored": render.style(sys.stdout, "32", "✔ in Bitcoin"),
              "revoked": render.style(sys.stdout, "31", "✘ key revoked")}[state]
     where = render.style(sys.stdout, "2", f"{_home(os.path.abspath(args.dir))}/ · {count} statement{'s' * (count != 1)} · ")
-    render.rail(sys.stdout, [where + label])
+    key = _local_pq(store) if state != "revoked" else None
+    touch = render.style(sys.stdout, "2", " · Touch ID on") if key and unlock.is_on(key) else ""
+    render.rail(sys.stdout, [where + label + touch])
     print()
 
 
@@ -196,9 +210,19 @@ def _status(args: argparse.Namespace, store: Store) -> None:
     fetched = _upgrade_all(store, loud=False)[2]
     if fetched:
         render.say(sys.stdout, VERIFIED, f"fetched {fetched} new Bitcoin proof{'s' * (fetched != 1)}; commit .keyanchor/")
-    cmd_verify(argparse.Namespace(dir=args.dir, offline=False, explorer=ots.DEFAULT_EXPLORER, live_github=False,
-                                  file=None, ref=None, repo=".", bundle=None, format="text", details=False,
+    cmd_verify(argparse.Namespace(dir=args.dir, offline=False, explorer=None, live_github=False,
+                                  file=None, ref=None, history=None, repo=".", bundle=None, format="text", details=False,
                                   next_step=AGAIN))
+    touch = _touch_key(store)
+    if touch:  # local to this Mac, so never part of `verify`, which is only about the proof
+        render.say(sys.stdout, None, f"this Mac: Touch ID {'on' if unlock.is_on(touch) else 'off'}")
+
+
+def _touch_key(store: Store) -> Optional[str]:
+    """The local key Touch ID can apply to, or None where Touch ID is not offered (no helper, no key, revoked)."""
+    if unlock.helper() is None or _state(store) == "revoked":
+        return None
+    return _local_pq(store)
 
 
 def _git(folder: str, *argv: str) -> Optional[str]:
@@ -227,8 +251,12 @@ def _new_key_path() -> str:
 def _sign(args: argparse.Namespace, store: Store) -> None:
     pq = _current_pq(store)
     repo = os.path.dirname(os.path.abspath(args.dir))
-    latest = _git(repo, "describe", "--tags", "--abbrev=0") or ""
-    while True:
+    ref = ""
+    in_git = _git(repo, "rev-parse", "--is-inside-work-tree") == "true"
+    if not in_git:
+        render.say(sys.stdout, None, f"{_home(repo)} is not a Git repository: no tags to sign, release files only")
+    latest = (_git(repo, "describe", "--tags", "--abbrev=0") or "") if in_git else ""
+    while in_git:
         ref = ask("Git tag to sign", latest, "- to skip" if latest else "Enter to skip")
         if ref in ("", "-"):
             ref = ""
@@ -255,10 +283,10 @@ def _sign(args: argparse.Namespace, store: Store) -> None:
         else:
             render.say(sys.stdout, REFUTED, f"{path} not found, try again")
     if not ref and not files:
-        render.say(sys.stdout, None, "nothing to sign")
+        render.say(sys.stdout, None, "nothing signed: no tag or file was chosen")
         return
-    cmd_countersign(argparse.Namespace(dir=args.dir, pq=pq, ref=[ref] if ref else None, file=files or None,
-                                       repo=repo, no_stamp=False, hints=False))
+    cmd_countersign(argparse.Namespace(dir=args.dir, pq=pq, ref=[ref] if ref else None, history=None,
+                                       file=files or None, repo=repo, no_stamp=False, hints=False))
     render.say(sys.stdout, None, "next: once Check my status shows it in Bitcoin, choose Make a release bundle")
 
 
@@ -285,11 +313,67 @@ def _bundle(args: argparse.Namespace, store: Store) -> None:
     project = os.path.dirname(os.path.abspath(args.dir))  # next to .keyanchor/, wherever keyanchor was started
     output = ask("Bundle file", _home(os.path.join(project, "keyanchor-bundle.json")))
     output = os.path.expanduser(output)
-    cmd_bundle(argparse.Namespace(dir=args.dir, output=output if os.path.isabs(output) else os.path.join(project, output)))
+    cmd_bundle(argparse.Namespace(dir=args.dir, output=output if os.path.isabs(output) else os.path.join(project, output),
+                                  v1=False))
 
 
 def _backup(args: argparse.Namespace, store: Store) -> None:
-    cmd_backup(argparse.Namespace(key=_current_pq(store), manual=False))
+    _back_up(_current_pq(store))
+
+
+BACKUP_WAYS = ("Copy the key text, to paste into any password manager",
+               "Save a copy to a folder or USB stick",
+               "Show the key file, with the steps")
+
+
+def _back_up(key: str) -> None:
+    """Where the backup goes is the user's choice; the same for every password manager (1Password's own
+    upload only via `backup --1password`)."""
+    pick = choose("Where should the backup go?", BACKUP_WAYS)
+    folder = None
+    while pick == 1 and not folder:
+        folder = os.path.expanduser(ask("Folder", hint="USB stick or other disk, e.g. /Volumes/USB"))
+        if folder and not os.path.isdir(folder):
+            render.say(sys.stdout, REFUTED, f"no folder {folder}, try again")
+            folder = None
+        elif folder and os.path.lexists(os.path.join(folder, os.path.basename(key))):
+            render.say(sys.stdout, REFUTED, f"{os.path.basename(key)} is already in {folder}; pick another folder")
+            folder = None
+    cmd_backup(argparse.Namespace(key=key, onepassword=False, copy=pick == 0, to=folder))
+
+
+def _offer_backup(key: str) -> None:
+    """Right after a new key is signed in: a backup given up or failed must not skip the steps after it."""
+    if not confirm("Back up the new key now?", default=True):
+        return
+    try:
+        _back_up(key)
+    except (Cancelled, *HANDLED_ERRORS) as exc:
+        render.say(sys.stdout, UNVERIFIABLE, "no backup made" + (f": {exc}" if str(exc) else ""))
+        render.say(sys.stdout, None, "later: `keyanchor` → Back up my key")
+
+
+def _touch_id(args: argparse.Namespace, store: Store) -> None:
+    key = _current_pq(store)
+    if not unlock.is_on(key):
+        cmd_unlock(argparse.Namespace(key=key, action="on"))
+        return
+    render.say(sys.stdout, None, "turning it off: the key gets a passphrase you choose, and signing asks for it again")
+    if not confirm("Turn Touch ID off?", default=False):
+        render.say(sys.stdout, None, "Touch ID stays on")
+        return
+    cmd_unlock(argparse.Namespace(key=key, action="off"))
+
+
+def _finder(args: argparse.Namespace, store: Store) -> None:
+    """Sign with keyanchor and Verify with keyanchor in Finder, signing into this proof."""
+    if not finder.is_on():
+        cmd_finder(argparse.Namespace(action="on", files=[], dir=args.dir, dir_given=True))
+        return
+    if not confirm("Remove Sign with keyanchor and Verify with keyanchor from Finder?", default=False):
+        render.say(sys.stdout, None, "the Finder actions stay")
+        return
+    cmd_finder(argparse.Namespace(action="off", files=[], dir=args.dir, dir_given=True))
 
 
 def _replace(args: argparse.Namespace, store: Store) -> None:
@@ -305,8 +389,13 @@ def _replace(args: argparse.Namespace, store: Store) -> None:
     cmd_rotate(argparse.Namespace(dir=args.dir, old_pq=old, new_pq=None, gen_pq=new, comment=None, no_stamp=False,
                                   hints=False))
     print()
-    if confirm("Back up the new key in your password manager now?", default=True):
-        cmd_backup(argparse.Namespace(key=new, manual=False))
+    _offer_backup(new)
+    if unlock.helper() and confirm("Sign with Touch ID for the new key too?", default=unlock.is_on(old)):
+        try:
+            cmd_unlock(argparse.Namespace(key=new, action="on"))
+        except HANDLED_ERRORS as exc:  # the replacement is done; Touch ID can be turned on later
+            render.say(sys.stderr, UNVERIFIABLE, f"Touch ID not turned on: {exc}")
+            render.say(sys.stdout, None, "later: `keyanchor` → Touch ID unlock")
 
 
 def _revoke(args: argparse.Namespace, store: Store) -> None:
@@ -320,10 +409,8 @@ def _revoke(args: argparse.Namespace, store: Store) -> None:
     cmd_revoke(argparse.Namespace(dir=args.dir, pq=pq, reason=reason, no_stamp=False, hints=False))
 
 
-def _current_pq(store: Store) -> str:
-    """The newest post-quantum key of this store whose private half is in ~/.ssh; asked for when not found."""
-    if _state(store) == "revoked":
-        raise CliError("every post-quantum key in this store is revoked: this identity has ended")
+def _local_pq(store: Store) -> Optional[str]:
+    """The newest post-quantum key of this store whose private half is in ~/.ssh, or None. Prints nothing."""
     valid = _valid(store)
     revoked = {item.statement["revokes"] for item in valid if item.type == "revocation"}
     holders = sorted((item for item in valid if item.type in ("binding", "rotation") and item.address not in revoked),
@@ -338,8 +425,18 @@ def _current_pq(store: Store) -> str:
     for item in reversed(holders):
         path = local.get(item.statement["pq_key"])
         if path and os.path.exists(path):
-            render.say(sys.stdout, None, f"using your post-quantum key {_home(path)}")
             return path
+    return None
+
+
+def _current_pq(store: Store) -> str:
+    """The newest post-quantum key of this store whose private half is in ~/.ssh; asked for when not found."""
+    if _state(store) == "revoked":
+        raise CliError("every post-quantum key in this store is revoked: this identity has ended")
+    path = _local_pq(store)
+    if path:
+        render.say(sys.stdout, None, f"using your post-quantum key {_home(path)}")
+        return path
     path = os.path.expanduser(ask("Path to your post-quantum private key", hint="restore it from your backup first"))
     if not path:
         raise CliError("no post-quantum key given")

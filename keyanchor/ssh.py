@@ -7,7 +7,7 @@ import os
 import struct
 import subprocess
 import tempfile
-from typing import Optional
+from typing import Dict, Optional
 
 PQ_KEY_TYPES = frozenset({"ssh-mldsa44-ed25519"})  # OpenSSH >= 10.6, the only post-quantum signature type
 # OpenSSH 10.4-10.5 made keys under this experimental name; 10.6+ cannot verify them, so neither do we.
@@ -70,14 +70,18 @@ def public_key_of(path: str) -> str:
         raise SshError(f"cannot read public key {pub}: {exc}") from exc
 
 
-def sign(key_path: str, namespace: str, data: bytes, agent: Optional[str] = None) -> bytes:
+def sign(key_path: str, namespace: str, data: bytes, agent: Optional[str] = None,
+         unlock: Optional[Dict[str, str]] = None) -> bytes:
     """Sign data. key_path may be a private key, or a .pub whose private half is held by an ssh-agent
-    (agent: that agent's socket, e.g. 1Password's; None uses SSH_AUTH_SOCK)."""
-    env = {**os.environ, "SSH_AUTH_SOCK": agent} if agent else None
+    (agent: that agent's socket, e.g. 1Password's; None uses SSH_AUTH_SOCK). unlock: environment that makes
+    ssh-keygen ask the Touch ID helper for the passphrase (keyanchor.unlock.signing_env)."""
+    env = {**os.environ, **({"SSH_AUTH_SOCK": agent} if agent else {}), **(unlock or {})} if agent or unlock else None
     proc = subprocess.run([ssh_keygen(), "-Y", "sign", "-f", key_path, "-n", namespace], input=data, capture_output=True, env=env)
     if proc.returncode != 0 or b"BEGIN SSH SIGNATURE" not in proc.stdout:
         if b"agent refused operation" in proc.stderr:  # ssh-add -c / password-manager approval was declined
             raise SshError(f"signing with {os.path.basename(key_path)} was not approved (the SSH agent refused)")
+        if unlock and b"passphrase" in proc.stderr:  # the helper said no: Touch ID declined or failed
+            raise SshError("Touch ID was cancelled or failed; nothing was signed (`keyanchor unlock status` shows the setup)")
         raise SshError(f"ssh-keygen -Y sign failed for {key_path}: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout
 

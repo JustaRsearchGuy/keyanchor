@@ -6,6 +6,9 @@ branding:
   color: green
 
 inputs:
+  mode:
+    description: "verify (default) checks the proofs; upgrade fetches finished Bitcoin proofs and opens a pull request with them."
+    default: verify
   dir:
     description: Folder with the keyanchor proofs.
     default: .keyanchor
@@ -16,25 +19,40 @@ inputs:
     description: Files that must be covered by a valid countersignature, one per line.
     default: ""
   explorer:
-    description: Esplora API used to read Bitcoin block headers.
-    default: https://blockstream.info/api
+    description: Esplora APIs that must agree on each Bitcoin block, one per line. Empty uses blockstream.info and mempool.space.
+    default: ""
   fail-on-pending:
     description: Fail while proofs still wait for Bitcoin (normal for a few hours after stamping).
     default: "false"
+  token:
+    description: "Token for mode upgrade to push the proof branch and open the pull request (needs contents: write and pull-requests: write)."
+    default: ${{ github.token }}
 
 outputs:
   status:
-    description: verified, pending, unverifiable or refuted.
-    value: ${{ steps.verify.outputs.status }}
+    description: "verify: verified, pending, unverifiable or refuted. upgrade: upgraded, pending, unchanged or error."
+    value: ${{ steps.verify.outputs.status || steps.upgrade.outputs.status }}
+  pull-request:
+    description: "mode upgrade: URL of the open pull request with the new proofs (empty when nothing changed)."
+    value: ${{ steps.upgrade.outputs.pull-request }}
 
 runs:
   using: composite
   steps:
+    - name: Check mode
+      if: inputs.mode != 'verify' && inputs.mode != 'upgrade'
+      shell: bash
+      env:
+        KA_MODE: ${{ inputs.mode }}
+      run: |
+        echo "::error title=keyanchor::mode must be verify or upgrade, not $KA_MODE"
+        exit 1
     - name: Build post-quantum ssh-keygen
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/scripts/build-openssh.sh" "$RUNNER_TEMP" >> "$GITHUB_PATH"
     - name: Verify
       id: verify
+      if: inputs.mode == 'verify'
       shell: bash
       env:
         KA_DIR: ${{ inputs.dir }}
@@ -43,3 +61,11 @@ runs:
         KA_EXPLORER: ${{ inputs.explorer }}
         KA_FAIL_ON_PENDING: ${{ inputs.fail-on-pending }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action-verify.sh"
+    - name: Upgrade
+      id: upgrade
+      if: inputs.mode == 'upgrade'
+      shell: bash
+      env:
+        KA_DIR: ${{ inputs.dir }}
+        KA_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-upgrade.sh"

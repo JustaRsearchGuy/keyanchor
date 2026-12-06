@@ -4,7 +4,65 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
-## Unreleased
+## 0.2.0
+
+Touch ID, verification without internet, two block explorers, Finder right-click, automatic Bitcoin proofs
+in the GitHub Action, a whole-history countersignature, and GitLab, Codeberg, Forgejo and Gitea besides
+GitHub. Update with `brew upgrade keyanchor` or `pipx upgrade keyanchor`: proof bundles made with 0.2.0
+carry Bitcoin block headers (format `keyanchor-bundle/v2`), which keyanchor 0.1.x cannot read; it stops
+with "not a keyanchor bundle" and never shows a false ✔.
+
+- **Verify without internet:** `verify --offline` now checks the Bitcoin part too. `upgrade` stores the
+  80-byte header of each anchoring block in `.keyanchor/headers/`; offline, the proof must lead to the
+  header and the header must carry real proof-of-work at Bitcoin's difficulty (a small table built from two
+  block explorers). Reported as "proof-of-work checked offline". Blocks older than keyanchor are not
+  accepted offline, and the order of several key events is left to an online check (SPEC §5.1).
+- Release bundles carry those headers as format `keyanchor-bundle/v2` (only when there are headers);
+  `bundle --v1` writes the old format for verifiers older than 0.2.0.
+- **Two block explorers must agree:** `verify` reads each Bitcoin block from blockstream.info and
+  mempool.space; a disagreement or a missing answer is unverifiable, never verified. `--explorer` is
+  repeatable; giving only your own node uses just that one. The GitHub Action's `explorer` input now
+  defaults to both (one URL per line).
+- **Beyond GitHub:** `init --forge https://codeberg.org/YOUR_USERNAME` (GitLab, Codeberg, Forgejo, Gitea, also
+  self-hosted) finds your key and records that host's `.keys` list as the identity, checked like GitHub's.
+- **Touch ID** on macOS: `keyanchor unlock on|off|status`, or the menu's new *Touch ID unlock*. Signing asks for
+  a fingerprint (or Apple Watch, or the login password) instead of the passphrase; the passphrase becomes a
+  random value locked in the Secure Enclave by the small `keyanchor-unlock` helper, which Homebrew builds.
+  Nothing is changed until the lock and Touch ID have been tested; the existing backup stays valid.
+- Menu on a Mac with the helper: *Touch ID unlock (on/off)* as item 7 and *Finder right-click (on/off)* as
+  item 8, so *Quit* moves from 7 to 9 there; items 1-6 are the same everywhere. A "this Mac: Touch ID" line under *Check my status*, and *Replace my
+  key* offers Touch ID for the new key.
+- **Backup for any password manager:** `backup --copy` puts the locked key text on the clipboard to paste
+  into a note (cleared after Enter, unless you copied something else since); `backup --to FOLDER` writes a
+  checked copy to a USB stick or folder; plain `backup` shows the file with the steps. The menu's
+  *Back up my key* offers these three. An installed 1Password CLI is only used with `backup --1password`
+  (replaces `--manual`).
+- **`keyanchor restore`**: paste the key text or `--from FILE`; repairs line breaks and indents from notes
+  apps, checks the passphrase, never overwrites a key, and says whether it is a key of `.keyanchor/`.
+- Menu: *Sign a release* outside a Git repository says so and asks only for release files, instead of
+  asking for a tag that cannot exist.
+- `backup` with Touch ID on asks for a backup passphrase and saves a copy locked with it, checked to open,
+  instead of the key file, which then opens only on this Mac. A folder backup is written straight to the
+  folder; the clipboard copy leaves no file behind.
+- **Automatic Bitcoin proofs:** the GitHub Action's `mode: upgrade`, run on a schedule, fetches finished
+  proofs and opens (or updates) one pull request from `keyanchor/bitcoin-proofs`. Proofs still waiting and
+  unreachable calendars give a warning, not a failed run. New outputs: `status` values `upgraded`,
+  `pending`, `unchanged` and `error`, and `pull-request`.
+- **Finder right-click** on macOS: `keyanchor finder on` adds *Sign with keyanchor* and *Verify with
+  keyanchor* for any file. Signing uses your post-quantum key (Touch ID if on, else a passphrase dialog),
+  sends the signature to Bitcoin and saves a portable proof `FILE.keyanchor` next to the file; signing again
+  later adds the finished Bitcoin proof. Verifying checks it like `keyanchor verify --bundle FILE.keyanchor
+  --file FILE`. Results show as notifications, problems as alerts. `keyanchor finder off` removes both.
+- **Freeze the whole history:** `countersign --history REF` covers every commit in one countersignature: a
+  SHA-256 hash chain over each commit's message, author, committer, dates, signatures, files and parents.
+  Git's SHA-1 ids are never signed. `verify --history REF` accepts newer commits on top and otherwise names
+  the first commit that changed (SPEC §3.2, §7.1).
+- Tree manifests (`--ref`) are computed in one `git cat-file --batch` process and ignore `git replace`
+  replacement objects.
+- The GitHub Action (and `scripts/build-openssh.sh`) builds OpenSSH with OpenSSL when it is installed, so
+  it checks bindings made with RSA and ECDSA SSH keys too, not only Ed25519.
+- `--help` examples carry no `#` comments, so every line can be pasted into zsh; help texts for
+  `--github-source` and `--reason`.
 
 ## 0.1.1
 

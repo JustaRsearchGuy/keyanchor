@@ -34,13 +34,18 @@ class Keyanchor < Formula
     (fish_completion/"keyanchor.fish").write fish
     (fish_completion/"ka.fish").write fish
     (zsh_completion/"_keyanchor").write Utils.safe_popen_read(bin/"keyanchor", "completions", "zsh")  # covers ka
+    if OS.mac?
+      # Touch ID unlock (\`keyanchor unlock on\`): a small Swift helper, Apple frameworks only, no Developer ID needed.
+      system "swift", "build", "-c", "release", "--disable-sandbox", "--package-path", "macos/unlock"
+      bin.install "macos/unlock/.build/release/keyanchor-unlock"
+    end
   end
 
   def caveats
     <<~EOS
       keyanchor needs OpenSSH 10.6 or newer for post-quantum keys. Install it next to the system one:
         brew install openssh && brew unlink openssh
-      Then just run: keyanchor   (or the short name: ka)
+      Then just run: keyanchor   (or the short name: ka). On a Mac: keyanchor unlock on  (Touch ID)
     EOS
   end
 
@@ -48,6 +53,7 @@ class Keyanchor < Formula
     assert_match version.to_s, shell_output("#{bin}/keyanchor --version")
     assert_match "guided setup", shell_output("#{bin}/keyanchor --help")
     assert_match version.to_s, shell_output("#{bin}/ka --version")
+    assert_predicate bin/"keyanchor-unlock", :executable? if OS.mac?
   end
 end
 RUBY

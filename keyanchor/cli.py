@@ -2,21 +2,24 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import getpass
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from . import __version__, keys, ots, render
+from . import __version__, forge, headers, history, keys, ots, render, unlock
 from .canon import canonical
 from .github import GithubError, fetch_keys
 from .gitmanifest import GitError, file_digest, tree_manifest
+from .prompt import Cancelled, ask
 from .ssh import (CLASSICAL_KEY_TYPES, EXPERIMENTAL_PQ_KEY_TYPE, PQ_KEY_TYPES, SshError, generate_pq_key, key_type,
-                  public_key_of, sign)
+                  parse_public_key, public_key_of, sign)
 from .ssh import verify as ssh_verify
 from .store import MAX_BUNDLE, SCHEMA, Store, make_bundle, namespace, unpack_bundle
 from .verify import (EXIT_CODES, PENDING, REFUTED, UNVERIFIABLE, VERIFIED, Report, check_subjects, format_report,
@@ -27,11 +30,17 @@ class CliError(Exception):
     pass
 
 
-HANDLED_ERRORS = (CliError, SshError, GithubError, GitError, ots.OtsError, FileExistsError, ValueError)
+HANDLED_ERRORS = (CliError, SshError, GithubError, GitError, ots.OtsError, unlock.UnlockError, FileExistsError,
+                  ValueError)
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
     from .setup import run  # the wizard builds on the commands below
+    return run(args)
+
+
+def cmd_finder(args: argparse.Namespace) -> int:
+    from .finder import run  # Finder right-click actions on macOS, a thin layer over countersign and verify
     return run(args)
 
 
@@ -66,7 +75,7 @@ def _signed(statement: dict, signers: Dict[str, str], agents: Optional[Dict[str,
     ns = namespace(statement["type"])
     sigs: Dict[str, bytes] = {}
     for role, key_path in signers.items():
-        sig = sign(key_path, ns, raw, agent=(agents or {}).get(role))
+        sig = sign(key_path, ns, raw, agent=(agents or {}).get(role), unlock=unlock.signing_env(key_path))
         if not ssh_verify(public_key_of(key_path), ns, raw, sig):
             raise CliError(f"{role} signature by {key_path} did not verify")
         sigs[role] = sig
@@ -144,18 +153,23 @@ def cmd_init(args: argparse.Namespace) -> int:
         render.show_banner(sys.stdout, __version__)
     if not args.pq and not args.gen_pq:
         raise CliError("give --pq KEY or --gen-pq PATH")
-    if not args.classical and not args.github:
-        raise CliError("give --github USER to find your key automatically, or --classical KEY")
+    if args.github and args.forge:
+        raise CliError("give --github USER or --forge URL, not both")
+    if not args.classical and not args.github and not args.forge:
+        raise CliError("give --github USER (or --forge https://HOST/USER) to find your key automatically, "
+                       "or --classical KEY")
     published = _github_published(args) if args.github else []  # fail before creating a key
+    forge_found = forge.fetch_keys(args.forge) if args.forge else None
     with tempfile.TemporaryDirectory() as tmp:
         agents: Dict[str, str] = {}
         prompt: Optional[str] = None  # what the user must do while the classical key signs
         if args.classical:
             classical, classical_path = public_key_of(args.classical), args.classical
         else:
-            chosen = _pick_github_key(args.github, published)
+            chosen = _pick_github_key(args.github, published) if args.github else _pick_forge_key(forge_found)
             classical = chosen.public
-            render.say(sys.stdout, VERIFIED, f"found your GitHub key {render.describe_key(classical)} in {chosen.source}")
+            host = "GitHub" if args.github else forge_found.host
+            render.say(sys.stdout, VERIFIED, f"found your {host} key {render.describe_key(classical)} in {chosen.source}")
             hardware = key_type(classical).startswith("sk-")  # YubiKey or other FIDO2 key: touch to sign
             if chosen.source in keys.APPROVING_AGENTS:
                 prompt = f"approve the signature in {chosen.source}"
@@ -171,7 +185,8 @@ def cmd_init(args: argparse.Namespace) -> int:
                 classical_path = chosen.private or ""
         if key_type(classical) not in CLASSICAL_KEY_TYPES:
             raise CliError(f"{key_type(classical)} is not a supported classical key type")
-        identity = _identity(args.github, classical, published) if args.github else None
+        identity = (_identity(args.github, classical, published) if args.github
+                    else _forge_identity(forge_found, classical) if forge_found else None)
         if args.gen_pq:
             generate_pq_key(args.gen_pq, comment=args.comment or "keyanchor")
             args.pq = args.gen_pq
@@ -202,6 +217,29 @@ def cmd_init(args: argparse.Namespace) -> int:
     if args.gen_pq:
         _key_saved(args.gen_pq, args.hints)
     return 0
+
+
+def _forge_identity(found: forge.ForgeKeys, classical: str) -> dict:
+    if classical not in found.keys:
+        raise CliError(f"this key is not published at {found.url}")
+    return {"forge": {"host": found.host, "user": found.user, "url": found.url,
+                      "fetched_at": int(time.time()), "keys": found.keys}}
+
+
+def _pick_forge_key(found: forge.ForgeKeys) -> keys.LocalKey:
+    local = keys.discover()
+    hits = [k for k in local if k.public in found.keys]
+    if len({hit.public for hit in hits}) == 1:
+        return hits[0]
+    if hits:
+        lines = [f"several of your keys are published at {found.url}; choose one with --classical:"]
+        lines += [f"  {render.describe_key(hit.public)}  ({hit.source})" for hit in hits]
+    else:
+        lines = [f"none of your keys is published at {found.url}"]
+        lines += [f"  {found.host} has  {render.describe_key(p)}" for p in found.keys] or [f"  {found.host} has  no keys"]
+        lines += [f"  you have    {render.describe_key(k.public)}  ({k.source})" for k in local] or ["  you have    no keys"]
+        lines.append(f"  fix: add one of your keys in your {found.host} settings (SSH keys), or pass --classical")
+    raise CliError("\n".join(lines))
 
 
 def _github_published(args: argparse.Namespace) -> List[keys.GithubKeys]:
@@ -278,12 +316,15 @@ def cmd_countersign(args: argparse.Namespace) -> int:
     for ref in args.ref or []:
         commit, tree_sha256, count = tree_manifest(args.repo, ref)
         items.append({"kind": "git-tree", "ref": ref, "commit": commit, "tree_sha256": tree_sha256, "files": count})
+    for ref in args.history or []:
+        with render.waiting(sys.stderr, f"hashing every commit of {ref}"):
+            items.append(history.item(history.walk(args.repo, ref)))
     for path in args.file or []:
         digest, size = file_digest(path)
         # Base name only: a local path would leak the signer's directory layout into a public record.
         items.append({"kind": "file", "name": os.path.basename(path), "sha256": digest, "size": size})
     if not items:
-        raise CliError("nothing to countersign: give --ref and/or --file")
+        raise CliError("nothing to countersign: give --ref, --history and/or --file")
     statement = {
         "schema": SCHEMA, "type": "countersign", "created_at": int(time.time()),
         "signer": _find_holder(store, _pq_key(args.pq)), "items": items,
@@ -301,8 +342,11 @@ def cmd_stamp(args: argparse.Namespace) -> int:
 
 
 def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
-    """Fetch Bitcoin proofs where calendars have them. Returns (anchored, still pending, newly anchored now)."""
+    """Fetch Bitcoin proofs where calendars have them, and the anchoring blocks' headers for offline checks.
+    Returns (anchored, still pending, newly anchored now)."""
     still_pending = anchored = fetched = 0
+    header_of = ots.esplora_header(ots.DEFAULT_EXPLORER)
+    header_errors: List[str] = []
     for address, item in store.load_all().items():
         if item.ots is None:
             if loud:
@@ -317,6 +361,7 @@ def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
             continue
         if any(a.tag == ots.TAG_BITCOIN for _, a in proof.all_attestations()):
             anchored += 1  # complete; leftover calendar promises add nothing
+            _save_headers(store, proof, header_of, header_errors, loud)
             continue
         upgraded, _ = ots.upgrade(proof)  # one calendar failing is normal; the others answer
         if upgraded:
@@ -326,11 +371,41 @@ def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
                 render.say(sys.stdout, VERIFIED, f"{address[:12]} anchored in Bitcoin block {height:,}")
             anchored += 1
             fetched += 1
+            _save_headers(store, proof, header_of, header_errors, loud)
         else:
             still_pending += 1
             if loud:
                 render.say(sys.stdout, PENDING, f"{address[:12]} still waiting for Bitcoin")
+    if header_errors and loud:  # never fatal: online checks do not need headers; the next upgrade retries
+        render.say(sys.stderr, UNVERIFIABLE, f"block header not saved ({header_errors[0]}); `keyanchor upgrade` "
+                                             "retries, only offline checks need it")
     return anchored, still_pending, fetched
+
+
+def _save_headers(store: Store, proof: ots.Timestamp, header_of: ots.HeaderSource, errors: List[str],
+                  loud: bool) -> None:
+    """Store the header of each block this proof is anchored in, once it is known to carry the proof's Merkle
+    root: a header for another block would only make offline checks fail later."""
+    for msg, attestation in proof.all_attestations():
+        if attestation.tag != ots.TAG_BITCOIN:
+            continue
+        height = attestation.height()
+        if store.header(height) is not None:
+            continue
+        try:
+            raw = header_of(height)
+        except ots.OtsError as exc:
+            errors.append(str(exc))
+            continue
+        if raw is None:
+            errors.append(f"no header for block {height}")
+            continue
+        if headers.merkle_root(raw) != msg:
+            errors.append(f"the explorer's block {height} does not carry this proof")
+            continue
+        store.write_header(height, raw)
+        if loud:
+            render.say(sys.stdout, VERIFIED, f"saved the header of Bitcoin block {height:,} for offline checks")
 
 
 def cmd_upgrade(args: argparse.Namespace) -> int:
@@ -340,7 +415,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         render.say(sys.stdout, None, "next: run `keyanchor upgrade` again later")
         return EXIT_CODES["pending"]
     # Celebrate only what `verify` accepts: signatures, key types and the Bitcoin block headers themselves.
-    report = _verify_online(store, ots.DEFAULT_EXPLORER)
+    report = _verify_online(store, None)
     safe = render.quantum_safe(report)
     if safe:
         print(render.panel(safe, render.use_color(sys.stdout), render.use_unicode(sys.stdout)))
@@ -352,37 +427,235 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
-    """Copy the post-quantum key into a password manager; no manager's SSH agent can hold it yet."""
+    """Back up the post-quantum key: as text for any password manager, to a folder, or by the steps."""
     path = os.path.abspath(os.path.expanduser(args.key))
     if not os.path.isfile(path):
         raise CliError(f"no key at {_home(path)}; pass --key PATH")
     title = f"keyanchor post-quantum key {render.fingerprint(_pq_key(path))}"
-    op = None if args.manual else shutil.which("op")
-    failed = False  # 1Password CLI present but no backup made: show it in the exit code
-    if op and not _op_connected(op):
-        render.say(sys.stdout, UNVERIFIABLE, "the 1Password CLI is not signed in yet")
-        render.say(sys.stdout, None, "run `op signin` once (1Password asks for Touch ID), then `keyanchor backup` again")
-        render.say(sys.stdout, None, "if op asks to add an account manually, first turn on 1Password → Settings → "
-                                     "Developer → Integrate with 1Password CLI")
-        op, failed = None, True
-    if op:
-        render.say(sys.stdout, None, "1Password will ask you to unlock or approve")
-        try:  # stdin closed: op must never wait for typed input behind our captured output
-            proc = subprocess.run([op, "document", "create", path, "--title", title, "--file-name", os.path.basename(path)],
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180, env=_op_env())
-        except subprocess.TimeoutExpired:
-            proc = subprocess.CompletedProcess([], 1, "", "no approval within 3 minutes")
-        if proc.returncode == 0:
-            render.say(sys.stdout, VERIFIED, f"saved in 1Password: {title}")
-            render.say(sys.stdout, None, "also save the key's passphrase there; it is not inside the file")
-            return 0
-        render.say(sys.stderr, UNVERIFIABLE, f"1Password CLI failed: {proc.stderr.strip()[:200]}")
-        failed = True
-    _guide_manual_backup(path, title)
-    return EXIT_CODES["unverifiable"] if failed else 0
+    dest = _backup_dest(path, args.to) if args.to else None  # a missing USB stick fails before any question
+    op = shutil.which("op") if args.onepassword else None
+    if args.onepassword and not op:  # also before any question or copy
+        raise CliError("the 1Password CLI (op) is not installed; without --1password keyanchor shows the steps "
+                       "for any password manager")
+    touch = unlock.is_on(path)
+    chosen = _backup_passphrase() if touch else ""  # the file itself opens only with this Mac's Touch ID
+    secret = "the backup passphrase you just chose" if touch else "the key's passphrase"
+    if dest:
+        return _backup_to_folder(path, dest, chosen, secret)
+    if args.copy:
+        return _backup_as_text(path, title, chosen, secret)
+    source = unlock.backup_copy(path, chosen) if touch else path
+    keep = False  # a temporary copy survives only for the manual steps, which tell the user to delete it
+    try:
+        failed = False  # --1password asked for but no backup made: show it in the exit code
+        if op and not _op_connected(op):
+            render.say(sys.stdout, UNVERIFIABLE, "the 1Password CLI is not signed in yet")
+            render.say(sys.stdout, None, "run `op signin` once (1Password asks for Touch ID), then `keyanchor backup` again")
+            render.say(sys.stdout, None, "if op asks to add an account manually, first turn on 1Password → Settings → "
+                                         "Developer → Integrate with 1Password CLI")
+            op, failed = None, True
+        if op:
+            render.say(sys.stdout, None, "1Password will ask you to unlock or approve")
+            try:  # stdin closed: op must never wait for typed input behind our captured output
+                proc = subprocess.run([op, "document", "create", source, "--title", title, "--file-name",
+                                       os.path.basename(path)], stdin=subprocess.DEVNULL, capture_output=True,
+                                      text=True, timeout=180, env=_op_env())
+            except subprocess.TimeoutExpired:
+                proc = subprocess.CompletedProcess([], 1, "", "no approval within 3 minutes")
+            if proc.returncode == 0:
+                render.say(sys.stdout, VERIFIED, f"saved in 1Password: {title}")
+                render.say(sys.stdout, None, f"also save {secret} there; it is not inside the file")
+                return 0
+            render.say(sys.stderr, UNVERIFIABLE, f"1Password CLI failed: {proc.stderr.strip()[:200]}")
+            failed = True
+        _guide_manual_backup(source, title, secret)
+        if source != path:
+            render.say(sys.stdout, None, f"5. then delete {_home(source)}: it is only for this backup")
+            keep = True
+        return EXIT_CODES["unverifiable"] if failed else 0
+    finally:  # never a second copy of the key lying around: after an upload, an error or Ctrl+C
+        if source != path and not keep and os.path.exists(source):
+            os.remove(source)
 
 
-def _guide_manual_backup(path: str, title: str) -> None:
+def _backup_passphrase() -> str:
+    render.say(sys.stdout, None, "Touch ID is on: this key file opens only on this Mac, so the backup gets its "
+                                 "own passphrase")
+    chosen = getpass.getpass("  Passphrase for the backup: ")
+    if not chosen or chosen != getpass.getpass("  Same passphrase again: "):
+        raise CliError("the passphrases were empty or did not match; no backup made")
+    render.say(sys.stdout, None, "Touch ID will ask once, to unlock the key for the copy")
+    return chosen
+
+
+def _backup_dest(path: str, folder: str) -> str:
+    folder = os.path.abspath(os.path.expanduser(folder))
+    if not os.path.isdir(folder):
+        raise CliError(f"no folder {_home(folder)}; plug in the USB stick or pick another folder")
+    dest = os.path.join(folder, os.path.basename(path))
+    if os.path.lexists(dest):
+        raise CliError(f"{_home(dest)} already exists; keyanchor never overwrites a key, pick another folder")
+    return dest
+
+
+def _backup_to_folder(path: str, dest: str, chosen: str, secret: str) -> int:
+    """Straight to the folder: with Touch ID on, the checked copy is written there; otherwise the file is copied
+    and read back. Nothing is left anywhere else."""
+    if chosen:
+        unlock.backup_copy(path, chosen, dest)
+    else:
+        with open(path, "rb") as fh:
+            unlock.write_checked(dest, fh.read())
+    render.say(sys.stdout, VERIFIED, f"saved {_home(dest)} (checked)")
+    render.say(sys.stdout, None, f"keep {secret} somewhere else, e.g. your password manager: it is not in the file")
+    render.say(sys.stdout, None, f"to restore: `keyanchor restore --from {_home(dest)}`")
+    return 0
+
+
+def _backup_as_text(path: str, title: str, chosen: str, secret: str) -> int:
+    """The locked key as text on the clipboard, for a note in any password manager (also those without file
+    uploads). With Touch ID on, the temporary copy is gone before the text is shown anywhere."""
+    source = unlock.backup_copy(path, chosen) if chosen else path
+    try:
+        with open(source, encoding="ascii") as fh:
+            text = fh.read()
+    finally:
+        if source != path:
+            os.remove(source)
+    lines = len(text.splitlines())
+    copied = _clipboard_set(text)
+    if copied:
+        render.say(sys.stdout, VERIFIED, f"the key text is on the clipboard ({lines} lines, still locked by {secret})")
+    else:
+        render.say(sys.stdout, UNVERIFIABLE, "no clipboard tool found: select and copy these lines yourself")
+        print(text, end="")
+    render.say(sys.stdout, PENDING, "save it in your password manager:")
+    render.say(sys.stdout, None, "1. add a new note (or secure note) item")
+    render.say(sys.stdout, None, "2. paste the key text into it" + ("   (Cmd+V or Ctrl+V)" if copied else ""))
+    render.say(sys.stdout, None, f"3. title: {title}")
+    render.say(sys.stdout, None, f"4. add {secret} to the item, then save")
+    if copied:
+        try:
+            ask("Saved?", hint="Enter clears the clipboard")
+        except Cancelled:
+            pass
+        finally:
+            cleared = _clipboard_clear(text)
+        render.say(sys.stdout, None, "clipboard cleared" if cleared else "clipboard left alone: it holds something else now")
+    render.say(sys.stdout, None, "to restore: `keyanchor restore`, then paste the text")
+    return 0
+
+
+def _clipboard_tools() -> Tuple[Optional[List[str]], Optional[List[str]]]:
+    """(copy, paste) commands of this system's clipboard; None where there is none."""
+    if sys.platform == "darwin":
+        return ["pbcopy"], ["pbpaste"]
+    if sys.platform == "win32":
+        return ["clip"], ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+        return ["wl-copy"], ["wl-paste", "--no-newline"]
+    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard"], ["xclip", "-selection", "clipboard", "-o"]
+    return None, None
+
+
+def _clipboard_set(text: str) -> bool:
+    copy = _clipboard_tools()[0]
+    if not copy or not shutil.which(copy[0]):
+        return False
+    try:  # no pipes held open: wl-copy and xclip stay running in the background to serve the clipboard
+        return subprocess.run(copy, input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _clipboard_get() -> Optional[str]:
+    paste = _clipboard_tools()[1]
+    if not paste or not shutil.which(paste[0]):
+        return None
+    try:
+        proc = subprocess.run(paste, capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.decode(errors="replace") if proc.returncode == 0 else None
+
+
+def _clipboard_clear(text: str) -> bool:
+    """Clear the clipboard only while it still holds `text`: never wipe what the user copied since."""
+    current = _clipboard_get()
+    if current is None or "".join(current.split()) != "".join(text.split()):  # line endings differ per paste tool
+        return False
+    return _clipboard_set("")
+
+
+_ARMOR = "OPENSSH " + "PRIVATE KEY"
+KEY_BEGIN, KEY_END = f"-----BEGIN {_ARMOR}-----", f"-----END {_ARMOR}-----"
+
+
+def _clean_key_text(text: str) -> str:
+    """The key text as OpenSSH writes it, from whatever a notes app made of it: other line breaks, indents,
+    re-wrapped lines, non-breaking spaces. Only whitespace is ever changed."""
+    start, end = text.find(KEY_BEGIN), text.find(KEY_END)
+    if start < 0 or end < start:
+        raise CliError(f"no key text found: it runs from {KEY_BEGIN} to {KEY_END}")
+    body = "".join(text[start + len(KEY_BEGIN):end].split())
+    try:
+        base64.b64decode(body, validate=True)
+    except ValueError:
+        raise CliError("the key text is damaged: it has characters a key never contains; copy it again") from None
+    return KEY_BEGIN + "\n" + "\n".join(body[i:i + 70] for i in range(0, len(body), 70)) + "\n" + KEY_END + "\n"
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Put a backed-up post-quantum key back: pasted text or a file, checked with its passphrase, never over a key."""
+    dest = os.path.abspath(os.path.expanduser(args.key))
+    for existing in (dest, dest + ".pub"):
+        if os.path.lexists(existing):
+            raise CliError(f"{_home(existing)} already exists; keyanchor never overwrites a key (pass --key NEW_PATH)")
+    if args.source:
+        with open(os.path.expanduser(args.source), encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    else:
+        render.say(sys.stdout, None, "paste the key text (all its lines, BEGIN to END), then press Enter")
+        lines = []
+        for line in sys.stdin:
+            lines.append(line)
+            if KEY_END in line:
+                break
+        text = "".join(lines)
+    key = _clean_key_text(text)
+    os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
+    handle, trial = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".keyanchor-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="ascii") as fh:  # mkstemp: mode 600, as ssh-keygen requires
+            fh.write(key)
+        public = unlock.public_with(trial, getpass.getpass("  Passphrase of the backup: ") if unlock.is_encrypted(trial)
+                                    else "")
+        if not public:
+            raise CliError("that passphrase does not open it, or the key text is damaged; nothing restored")
+        public = parse_public_key(public)
+        os.replace(trial, dest)
+    finally:
+        if os.path.exists(trial):
+            os.remove(trial)
+    with open(dest + ".pub", "w", encoding="ascii") as fh:
+        fh.write(public + "\n")
+    render.say(sys.stdout, VERIFIED, f"restored {_home(dest)} · {render.fingerprint(public)}")
+    stale = unlock.wrap_file(public)
+    if os.path.exists(stale):  # a lock from before the loss: it opens the old file's random passphrase, not this one
+        os.remove(stale)
+        render.say(sys.stdout, None, "Touch ID was turned off for this key; `keyanchor unlock on` to use it again")
+    bound = {item.statement.get("pq_key") for item in Store(args.dir).load_all().values()
+             if not item.problems} if os.path.isdir(args.dir) else set()
+    if public in bound:
+        render.say(sys.stdout, VERIFIED, f"it is a post-quantum key of {args.dir}/")
+    elif bound:
+        render.say(sys.stdout, UNVERIFIABLE, f"it is not one of the post-quantum keys in {args.dir}/: wrong backup?")
+    return 0
+
+
+def _guide_manual_backup(path: str, title: str, secret: str) -> None:
     """Steps for any password manager. On a Mac terminal, also reveal the hidden file in Finder (drag it in)
     and put the title on the clipboard, the two parts people get stuck on."""
     helped = sys.platform == "darwin" and sys.stdout.isatty()
@@ -391,10 +664,11 @@ def _guide_manual_backup(path: str, title: str) -> None:
         subprocess.run(["open", "-R", path], capture_output=True)
         copied = subprocess.run(["pbcopy"], input=title, text=True, capture_output=True).returncode == 0
     render.say(sys.stdout, PENDING, "save it in your password manager (about 2 minutes):")
-    render.say(sys.stdout, None, '1. New Item → Document (not an "SSH Key" item: those cannot hold this key type)')
+    render.say(sys.stdout, None, "1. add a new item that holds a file (a document, attachment or secure note; "
+                                 'an "SSH Key" item cannot hold this key type)')
     render.say(sys.stdout, None, f"2. drag in {_home(path)}" + ("   ← Finder is showing it" if helped else ""))
     render.say(sys.stdout, None, f"3. title: {title}" + ("   (copied: just paste)" if copied else ""))
-    render.say(sys.stdout, None, "4. put the key's passphrase in the notes, then save")
+    render.say(sys.stdout, None, f"4. put {secret} in the notes, then save")
 
 
 def _op_env() -> Dict[str, str]:
@@ -413,12 +687,59 @@ def _op_connected(op: str) -> bool:
     return proc.returncode == 0 and proc.stdout.strip() not in ("", "[]", "null")
 
 
+def cmd_unlock(args: argparse.Namespace) -> int:
+    """Touch ID for the post-quantum key (macOS): on, off, or status."""
+    path = os.path.abspath(os.path.expanduser(args.key))
+    if not os.path.isfile(path):
+        raise CliError(f"no key at {_home(path)}; pass --key PATH")
+    _pq_key(path)
+    tool = unlock.helper()
+    if args.action == "status":
+        state = "on" if unlock.is_on(path) else "off"
+        render.say(sys.stdout, VERIFIED if state == "on" else None, f"Touch ID is {state} for {_home(path)}")
+        render.say(sys.stdout, None, f"helper: {_home(tool)}" if tool else
+                   "helper: not installed (macOS only; Homebrew installs it)")
+        return 0
+    if sys.platform != "darwin":
+        raise CliError("Touch ID unlock needs macOS; elsewhere the key keeps its passphrase")
+    if args.action == "on":
+        if unlock.is_on(path):
+            render.say(sys.stdout, VERIFIED, "Touch ID is already on for this key")
+            return 0
+        current = _current_passphrase(path)
+        render.say(sys.stdout, None, "any backup you have (key file + this passphrase) stays valid")
+        render.say(sys.stdout, None, "Touch ID will ask once, to test the lock before the key is changed")
+        unlock.enable(path, current)
+        render.say(sys.stdout, VERIFIED, "Touch ID is on: signing asks for your fingerprint instead of the passphrase")
+        return 0
+    new = getpass.getpass("  New passphrase for the key: ")
+    if not new or new != getpass.getpass("  Same passphrase again: "):
+        raise CliError("the passphrases were empty or did not match; nothing changed")
+    unlock.disable(path, new)
+    render.say(sys.stdout, VERIFIED, "Touch ID is off: the key uses the passphrase you just chose")
+    return 0
+
+
+def _current_passphrase(path: str) -> str:
+    """The key's passphrase today, checked on the spot (3 tries); "" for a key without one."""
+    if not unlock.is_encrypted(path):
+        return ""
+    for attempt in range(3):
+        typed = getpass.getpass("  Current passphrase of the key: ")
+        if unlock.opens(path, typed):
+            return typed
+        render.say(sys.stdout, REFUTED, "that passphrase does not open the key" + (", try again" if attempt < 2 else ""))
+    raise CliError("the key's passphrase was not accepted; nothing changed")
+
+
 def cmd_bundle(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
     with open(args.output, "wb") as fh:
-        fh.write(make_bundle(store))
+        fh.write(make_bundle(store, with_headers=not args.v1))
     count = len(store.addresses())
-    render.say(sys.stdout, VERIFIED, f"wrote {args.output} · {count} statement{'s' * (count != 1)}, signatures, Bitcoin proofs")
+    extra = ", block headers (offline checks)" if store.header_names() and not args.v1 else ""
+    render.say(sys.stdout, VERIFIED, f"wrote {args.output} · {count} statement{'s' * (count != 1)}, signatures, "
+                                     f"Bitcoin proofs{extra}")
     render.say(sys.stdout, None, f"next: attach it to your release, e.g. `gh release upload v1.0 {args.output}`")
     return 0
 
@@ -435,10 +756,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return _verify(args, unpack_bundle(data, tmp), os.path.basename(args.bundle))
 
 
-def _verify_online(store: Store, explorer: str) -> Report:
-    """verify_store against an explorer, with a 'please wait' line: each block is a few seconds of HTTPS."""
-    with render.waiting(sys.stderr, f"checking Bitcoin blocks at {urlsplit(explorer).hostname or explorer}"):
-        return verify_store(store, ots.esplora_lookup(explorer))
+def _verify_online(store: Store, explorers: Optional[Sequence[str]]) -> Report:
+    """verify_store against block explorers that must agree (default: two independent ones), with a 'please
+    wait' line: each block is a few seconds of HTTPS per explorer."""
+    bases = list(explorers or ots.DEFAULT_EXPLORERS)
+    names = [urlsplit(base).hostname or base for base in bases]
+    with render.waiting(sys.stderr, f"checking Bitcoin blocks at {' and '.join(names)}"):
+        return verify_store(store, ots.agreeing([(name, ots.esplora_lookup(base)) for name, base in zip(names, bases)]))
 
 
 def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
@@ -446,6 +770,9 @@ def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
         raise CliError(f"{label} holds no keyanchor statements")
     report = verify_store(store, None) if args.offline else _verify_online(store, args.explorer)
     subjects = check_subjects(report, args.file or [], args.ref or [], args.repo) if args.file or args.ref else []
+    if args.history:
+        with render.waiting(sys.stderr, "hashing every commit"):
+            subjects += history.check(report, args.history, args.repo)
     overall = worst(report.overall, *(s.status for s in subjects))
     local = not args.bundle  # a downloaded bundle's reader cannot stamp the publisher's statements
     if args.format == "json":
@@ -480,32 +807,77 @@ so verifiers can compare successor keys if the original SSH key is later comprom
 """
 FLOW = """\
 typical flow:
-  keyanchor setup                         # new here? start with this: guided, step by step
-  keyanchor init --github YOU --gen-pq ~/.ssh/id_mldsa44_ed25519   # finds your GitHub key itself
-  keyanchor upgrade                       # a few hours later: fetch the Bitcoin proofs
-  keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0
-  keyanchor verify --ref v1.0             # anyone, any time
+  new here? guided, step by step:
+    keyanchor setup
+  or by hand, once (finds your GitHub key itself):
+    keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
+  a few hours later, fetch the Bitcoin proofs:
+    keyanchor upgrade
+  for each release:
+    keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0
+  anyone, any time:
+    keyanchor verify --ref v1.0
 
 exit codes: 0 verified, 1 refuted, 2 unverifiable or usage error, 3 pending
 """
+# Each example: an optional "what it does:" line, then the command indented below it. No "#" comments:
+# a pasted comment breaks zsh, the default macOS shell.
 EXAMPLES = {
-    "setup": "keyanchor setup        # first time: guided onboarding; afterwards: a menu",
-    "completions": "keyanchor completions fish > ~/.config/fish/completions/keyanchor.fish\n"
-                   "eval \"$(keyanchor completions zsh)\"    # in ~/.zshrc; bash: the same in ~/.bashrc",
-    "init": "keyanchor init --github YOU --gen-pq ~/.ssh/id_mldsa44_ed25519   # key from agent, 1Password or ~/.ssh\n"
-            "keyanchor init --classical ~/.ssh/id_ed25519 --pq ~/.ssh/id_mldsa44_ed25519",
+    "setup": "first time a guided setup, afterwards a menu:\n"
+             "  keyanchor setup",
+    "completions": "fish:\n"
+                   "  keyanchor completions fish > ~/.config/fish/completions/keyanchor.fish\n"
+                   "zsh (add to ~/.zshrc; bash: the same in ~/.bashrc):\n"
+                   "  eval \"$(keyanchor completions zsh)\"",
+    "init": "key found in your agent, 1Password or ~/.ssh:\n"
+            "  keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519\n"
+            "GitLab, Codeberg, Forgejo or Gitea:\n"
+            "  keyanchor init --forge https://codeberg.org/YOUR_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519\n"
+            "without a host check:\n"
+            "  keyanchor init --classical ~/.ssh/id_ed25519 --pq ~/.ssh/id_mldsa44_ed25519",
     "rotate": "keyanchor rotate --old-pq ~/.ssh/id_mldsa44_ed25519 --gen-pq ~/.ssh/id_mldsa44_ed25519_2026",
     "revoke": "keyanchor revoke --pq ~/.ssh/id_mldsa44_ed25519 --reason compromised",
-    "countersign": "keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz",
+    "countersign": "keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz\n"
+                   "freeze every commit of a branch:\n"
+                   "  keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --history main",
     "stamp": "keyanchor stamp",
     "upgrade": "keyanchor upgrade && git commit -m 'keyanchor: bitcoin proofs' .keyanchor",
-    "backup": "keyanchor backup                      # into 1Password when its CLI (op) is installed\n"
-              "keyanchor backup --manual             # steps for any other password manager",
+    "backup": "key text to the clipboard, to paste into any password manager:\n"
+              "  keyanchor backup --copy\n"
+              "a checked copy on a USB stick or in a folder:\n"
+              "  keyanchor backup --to /Volumes/USB\n"
+              "show the key file, with the steps:\n"
+              "  keyanchor backup\n"
+              "optional, save it with the 1Password CLI (op):\n"
+              "  keyanchor backup --1password",
+    "restore": "paste the key text from your password manager:\n"
+               "  keyanchor restore\n"
+               "from a folder backup:\n"
+               "  keyanchor restore --from /Volumes/USB/id_mldsa44_ed25519",
+    "unlock": "macOS, sign with Touch ID instead of the passphrase:\n"
+              "  keyanchor unlock on\n"
+              "  keyanchor unlock status\n"
+              "back to a passphrase you choose:\n"
+              "  keyanchor unlock off",
+    "finder": "add Sign with keyanchor and Verify with keyanchor to Finder's right-click menu (macOS):\n"
+              "  keyanchor finder on\n"
+              "show whether they are there and which proof signing adds to:\n"
+              "  keyanchor finder status\n"
+              "remove both again:\n"
+              "  keyanchor finder off",
     "bundle": "keyanchor bundle && gh release upload v1.0 keyanchor-bundle.json",
     "verify": "keyanchor verify\n"
               "keyanchor verify --ref v1.0 --file app.tar.gz\n"
-              "keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz   # a download, no clone\n"
-              "keyanchor verify --format markdown >> \"$GITHUB_STEP_SUMMARY\"",
+              "check the whole commit history:\n"
+              "  keyanchor verify --history main\n"
+              "a download, without cloning the repository:\n"
+              "  keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz\n"
+              "no internet, with the stored block headers:\n"
+              "  keyanchor verify --offline\n"
+              "only your own Esplora server:\n"
+              "  keyanchor verify --explorer http://mynode:3002/api\n"
+              "a GitHub job summary:\n"
+              "  keyanchor verify --format markdown >> \"$GITHUB_STEP_SUMMARY\"",
 }
 
 
@@ -524,7 +896,7 @@ def build_parser() -> argparse.ArgumentParser:
         return sub.add_parser(name, help=help_text, description=help_text[0].upper() + help_text[1:] + ".",
                               epilog=examples, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter)
 
-    p = add("setup", "guided setup, then a menu: status, releases, backup, replace or revoke your key")
+    p = add("setup", "guided setup, then a menu: status, releases, backup, Touch ID, replace or revoke your key")
     p.set_defaults(func=cmd_setup)
 
     p = add("completions", "print Tab completions for bash, zsh or fish")
@@ -538,7 +910,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gen-pq", metavar="PATH", help="generate a new post-quantum key at PATH")
     p.add_argument("--comment", help="comment for a generated key")
     p.add_argument("--github", metavar="USER", help="embed and check the user's published GitHub keys")
-    p.add_argument("--github-source", choices=("auto", "signing", "auth"), default="auto")
+    p.add_argument("--forge", metavar="URL", help="the same for another host: your profile page, e.g. "
+                                                  "https://codeberg.org/YOUR_USERNAME or "
+                                                  "https://gitlab.example.com/YOUR_USERNAME")
+    p.add_argument("--github-source", choices=("auto", "signing", "auth"), default="auto",
+                   help="which GitHub key list to check: signing keys, login (auth) keys, "
+                        "or auto: signing keys first, then login keys")
     p.add_argument("--claim", action="append", metavar="NAME=VALUE", help="extra identity claim, e.g. dns=_keyanchor.example.com")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
     p.set_defaults(func=cmd_init, banner=True, hints=True)
@@ -553,15 +930,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("revoke", "end a post-quantum key's authority")
     p.add_argument("--pq", required=True, help="the post-quantum private key to revoke (it signs its own revocation)")
-    p.add_argument("--reason", default="unspecified")
+    p.add_argument("--reason", default="unspecified",
+                   help="short reason stored in the revocation, e.g. compromised, lost or superseded")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
     p.set_defaults(func=cmd_revoke, hints=True)
 
-    p = add("countersign", "vouch for git trees and release files")
+    p = add("countersign", "vouch for git trees, whole commit histories and release files")
     p.add_argument("--pq", required=True, help="your post-quantum private key")
     p.add_argument("--ref", action="append", help="git ref (tag, branch, commit); repeatable")
     p.add_argument("--file", action="append", help="release artifact; repeatable")
-    p.add_argument("--repo", default=".", help="repository for --ref (default .)")
+    p.add_argument("--history", action="append", metavar="REF",
+                   help="every commit reachable from this git ref, in one SHA-256 digest; repeatable")
+    p.add_argument("--repo", default=".", help="repository for --ref and --history (default .)")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
     p.set_defaults(func=cmd_countersign, hints=True)
 
@@ -571,22 +951,51 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("upgrade", "fetch the Bitcoin proofs for pending timestamps")
     p.set_defaults(func=cmd_upgrade)
 
-    p = add("backup", "save your post-quantum key in your password manager")
+    p = add("backup", "back up your post-quantum key: as text for any password manager, or to a folder")
     p.add_argument("--key", default=DEFAULT_PQ_KEY, help=f"post-quantum private key (default {DEFAULT_PQ_KEY})")
-    p.add_argument("--manual", action="store_true", help="only show the steps, do not call the 1Password CLI")
+    how = p.add_mutually_exclusive_group()
+    how.add_argument("--copy", action="store_true",
+                     help="copy the locked key text to the clipboard, to paste into any password manager")
+    how.add_argument("--to", metavar="FOLDER", help="save a checked copy to a folder or USB stick")
+    how.add_argument("--1password", dest="onepassword", action="store_true",
+                     help="optional: save it with the 1Password CLI (op)")
     p.set_defaults(func=cmd_backup)
+
+    p = add("restore", "put a backed-up post-quantum key back, from pasted text or a file")
+    p.add_argument("--from", dest="source", metavar="FILE", help="backup file (default: paste the key text)")
+    p.add_argument("--key", default=DEFAULT_PQ_KEY,
+                   help=f"where to put it (default {DEFAULT_PQ_KEY}); an existing key is never overwritten")
+    p.set_defaults(func=cmd_restore)
+
+    p = add("unlock", "Touch ID instead of the passphrase for your post-quantum key (macOS)")
+    p.add_argument("action", choices=("on", "off", "status"))
+    p.add_argument("--key", default=DEFAULT_PQ_KEY, help=f"post-quantum private key (default {DEFAULT_PQ_KEY})")
+    p.set_defaults(func=cmd_unlock)
+
+    p = add("finder", "right-click any file in Finder: Sign with keyanchor, Verify with keyanchor (macOS)")
+    p.add_argument("action", choices=("on", "off", "status", "sign", "verify"),
+                   help="on, off, status; sign and verify are what the Finder actions run")
+    p.add_argument("files", nargs="*", metavar="FILE", help="for sign and verify: the selected files")
+    p.set_defaults(func=cmd_finder)
 
     p = add("bundle", "write the whole proof into one file to attach to a release")
     p.add_argument("-o", "--output", default="keyanchor-bundle.json", help="bundle file (default keyanchor-bundle.json)")
+    p.add_argument("--v1", action="store_true",
+                   help="old format without block headers, for verifiers older than 0.2.0 (no offline Bitcoin check)")
     p.set_defaults(func=cmd_bundle)
 
     p = add("verify", "check signatures, anchors, key chain and content")
-    p.add_argument("--offline", action="store_true", help="skip Bitcoin block lookups")
-    p.add_argument("--explorer", default=ots.DEFAULT_EXPLORER, help="Esplora API base URL")
+    p.add_argument("--offline", action="store_true",
+                   help="no network: Bitcoin is checked by the stored block headers' proof-of-work")
+    p.add_argument("--explorer", action="append", metavar="URL",
+                   help="Esplora API base URL, repeatable; all must agree (default: blockstream.info and "
+                        "mempool.space)")
     p.add_argument("--live-github", action="store_true", help="also report whether GitHub still lists the key")
     p.add_argument("--file", action="append", help="check that a valid countersignature covers this file; repeatable")
     p.add_argument("--ref", action="append", help="check that a valid countersignature covers this git ref's tree; repeatable")
-    p.add_argument("--repo", default=".", help="repository for --ref (default .)")
+    p.add_argument("--history", action="append", metavar="REF",
+                   help="check that a valid countersignature covers this ref's commit history; repeatable")
+    p.add_argument("--repo", default=".", help="repository for --ref and --history (default .)")
     p.add_argument("--bundle", metavar="FILE", help="verify a release bundle instead of a .keyanchor/ store")
     p.add_argument("--format", choices=("text", "markdown", "json"), default="text",
                    help="text for people (default), markdown for GitHub job summaries, json for scripts")

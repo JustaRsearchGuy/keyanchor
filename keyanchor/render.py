@@ -82,9 +82,14 @@ def describe_key(public_key: str) -> str:
     return f"{KEY_NAMES.get(kind, kind)}  {fingerprint(public_key)}"
 
 
-def _block(height: Optional[int], time: Optional[int]) -> str:
+def _block(height: Optional[int], time: Optional[int], offline: bool = False) -> str:
     when = datetime.fromtimestamp(time, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if time else "time unknown"
-    return f"Bitcoin block {height:,} · {when}" if height is not None else "no Bitcoin block yet"
+    if height is None:
+        return "no Bitcoin block yet"
+    return f"Bitcoin block {height:,} · {when}" + (f" · {OFFLINE_POW}" if offline else "")
+
+
+OFFLINE_POW = "proof-of-work checked offline"
 
 
 FIELD = 17  # label column width in identity details
@@ -106,6 +111,10 @@ def _github_user(statement: dict) -> Optional[dict]:
     return statement.get("identity", {}).get("github")
 
 
+def _forge_user(statement: dict) -> Optional[dict]:
+    return statement.get("identity", {}).get("forge")
+
+
 def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -> List[Row]:
     """local: the store is the reader's own (.keyanchor/), not a downloaded bundle; only then suggest stamping."""
     out: List[Row] = []
@@ -114,15 +123,17 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
                     and not item.problems and item.statement["classical_key"] == chain.classical_key]
         first = (report.loaded[chain.members[0].address].statement if chain.members
                  else bindings[0][1].statement if bindings else {})
-        github = _github_user(first)
-        row = Row(chain.status, "Identity", f"@{github['user']}" if github else "SSH key")
+        github, forge = _github_user(first), _forge_user(first)
+        title = f"@{github['user']}" if github else f"{forge['user']} on {forge['host']}" if forge else "SSH key"
+        row = Row(chain.status, "Identity", title)
         out.append(row)
-        where = f" ({GITHUB_SOURCES.get(github['source'], github['source']).replace('as a ', '')} on GitHub)" if github else ""
+        where = (f" ({GITHUB_SOURCES.get(github['source'], github['source']).replace('as a ', '')} on GitHub)" if github
+                 else f" (published on {forge['host']})" if forge else "")
         row.details += _key_fields("GitHub key" if github else "Classical key", chain.classical_key, where)
         if chain.members:
             for index, member in enumerate(chain.members):
                 row.details += _key_fields("Post-quantum key" if index == 0 else "Rotated to", member.pq_key)
-                row.details.append(_field("Bitcoin proof", "✔ " + _block(member.height, member.time)))
+                row.details.append(_field("Bitcoin proof", "✔ " + _block(member.height, member.time, member.offline)))
                 if member.revoked_height is not None:
                     row.details.append(_field("Revoked", f"✘ in Bitcoin block {member.revoked_height:,}"))
         else:  # nothing anchored yet: show what is waiting, and that the signatures already check out
@@ -142,7 +153,7 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
         item = report.loaded[address]
         result = report.statements[address]
         if status == VERIFIED:
-            detail = f"vouched by the post-quantum key · {_block(result.anchor.height, result.anchor.time)}"
+            detail = f"vouched by the post-quantum key · {_block(result.anchor.height, result.anchor.time, result.anchor.offline)}"
         elif status == PENDING:
             detail = f"signature valid · {_not_yet(result.anchor, local)}"
         else:
@@ -151,6 +162,9 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
         for entry in entries or [{}]:
             if entry.get("kind") == "git-tree":
                 out.append(Row(status, "Release", f"{entry.get('ref')} · commit {str(entry.get('commit'))[:12]}", [detail]))
+            elif entry.get("kind") == "git-history":
+                out.append(Row(status, "History", f"{entry.get('ref')} · {entry.get('commits')} commits · "
+                                                  f"tip {str(entry.get('commit'))[:12]}", [detail]))
             elif entry.get("kind") == "file":
                 out.append(Row(status, "File", str(entry.get("name")), [detail]))
             else:
@@ -355,10 +369,14 @@ def quantum_safe(report: Report) -> Optional[List[str]]:
         if not chain.members:
             continue
         root = chain.members[0]
-        github = report.loaded[root.address].statement.get("identity", {}).get("github")
-        who = f"@{github['user']}'s SSH key" if github else "this SSH key"
+        identity = report.loaded[root.address].statement.get("identity", {})
+        github, forge = identity.get("github"), identity.get("forge")
+        who = (f"@{github['user']}'s SSH key" if github else f"{forge['user']} on {forge['host']}: the SSH key"
+               if forge else "this SSH key")
         lines.append(f"{who} hands over to a post-quantum key")
-        lines.append(f"proven since {_block(root.height, root.time)}")
+        lines.append(f"proven since {_block(root.height, root.time, False)}")
+        if root.offline:  # its own line: the panel stays within 80 columns
+            lines.append(OFFLINE_POW)
     return lines
 
 
@@ -418,5 +436,6 @@ def _markdown_detail(detail: str) -> str:
 
 
 def as_json(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True) -> str:
-    payload: Dict[str, object] = {"overall": overall, "rows": [asdict(row) for row in rows(report, subjects, local)]}
+    payload: Dict[str, object] = {"overall": overall, "rows": [asdict(row) for row in rows(report, subjects, local)],
+                                  "bitcoin_checked_offline": any(r.anchor.offline for r in report.statements.values())}
     return json.dumps(payload, indent=2, ensure_ascii=False)

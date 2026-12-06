@@ -20,7 +20,7 @@ verification algorithm: `docs/SPEC.md`; workflow: `CONTRIBUTING.md`.
 `ssh.py` ssh-keygen wrapper · `gitmanifest.py` SHA-256 tree manifest · `store.py` on-disk statements and
 field validation · `verify.py` chain resolution and content checks · `keys.py` finds local keys (agents,
 1Password, ~/.ssh) and matches them to GitHub · `render.py` what people see (terminal,
-Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh`: the GitHub Action;
+Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh` (`mode: upgrade`: `scripts/action-upgrade.sh`): the GitHub Action;
 `scripts/build-openssh.sh`: pinned post-quantum `ssh-keygen` for CI; `scripts/demo.sh` + `scripts/ansi2svg.py`
 regenerate the user-guide screenshot `docs/demo.svg` from a real run. Runner from a checkout: `bin/keyanchor`.
 

@@ -62,6 +62,10 @@ _GITHUB_FIELDS: Dict[str, Callable[[object], bool]] = {
     "user": _is_str, "source": _is_str, "url": _is_str, "fetched_at": _is_int,
     "keys": lambda v: isinstance(v, list) and all(_is_key(k) for k in v),
 }
+_FORGE_FIELDS: Dict[str, Callable[[object], bool]] = {
+    "host": _is_str, "user": _is_str, "url": _is_str, "fetched_at": _is_int,
+    "keys": lambda v: isinstance(v, list) and all(_is_key(k) for k in v),
+}
 
 
 def field_problems(statement: dict) -> List[str]:
@@ -80,11 +84,14 @@ def field_problems(statement: dict) -> List[str]:
         identity = statement.get("identity", {})
         if not isinstance(identity, dict):
             problems.append("malformed field identity")
-        elif "github" in identity:
-            if isinstance(identity["github"], dict):
-                check("identity.github.", identity["github"], _GITHUB_FIELDS)
-            else:
-                problems.append("malformed field identity.github")
+        else:
+            for name, fields in (("github", _GITHUB_FIELDS), ("forge", _FORGE_FIELDS)):
+                if name not in identity:
+                    continue
+                if isinstance(identity[name], dict):
+                    check(f"identity.{name}.", identity[name], fields)
+                else:
+                    problems.append(f"malformed field identity.{name}")
         claims = statement.get("claims", {})
         if not isinstance(claims, dict) or not all(isinstance(v, str) for v in claims.values()):
             problems.append("malformed field claims")
@@ -179,46 +186,87 @@ class Store:
     def load_all(self) -> Dict[str, Loaded]:
         return {address: self.load(address) for address in self.addresses()}
 
+    @property
+    def headers_dir(self) -> str:
+        return os.path.join(self.root, "headers")
+
+    def header(self, height: int) -> Optional[bytes]:
+        """The stored 80-byte header of the block at `height` (for offline checks), or None."""
+        path = os.path.join(self.headers_dir, f"{height}.hdr")
+        if not os.path.isfile(path):
+            return None
+        with open(path, "rb") as fh:
+            return fh.read(HEADER_READ_LIMIT)
+
+    def write_header(self, height: int, raw: bytes) -> None:
+        os.makedirs(self.headers_dir, exist_ok=True)
+        path = os.path.join(self.headers_dir, f"{height}.hdr")
+        with open(path + ".tmp", "wb") as fh:
+            fh.write(raw)
+        os.replace(path + ".tmp", path)
+
+    def header_names(self) -> List[str]:
+        if not os.path.isdir(self.headers_dir):
+            return []
+        return sorted(name for name in os.listdir(self.headers_dir) if _HEADER_NAME.fullmatch(name))
+
+
+HEADER_READ_LIMIT = 1024  # a real header is 80 bytes; never read a planted large file whole
 
 # A release bundle: the whole store in one JSON file, so a downloaded artifact can travel with its proof.
+# v2 adds the anchoring blocks' headers (offline proof-of-work checks); it is written only when there are any,
+# so stores without headers stay readable by 0.1.x verifiers.
 BUNDLE_FORMAT = "keyanchor-bundle/v1"
+BUNDLE_FORMAT_V2 = "keyanchor-bundle/v2"
 MAX_BUNDLE = 16 << 20
 _BUNDLE_NAME = re.compile(r"[0-9a-f]{64}\.(json|ots|(classical|pq|predecessor|self|authority|signer)\.sig)")
+_HEADER_NAME = re.compile(r"(0|[1-9][0-9]{0,7})\.hdr")
 
 
 class BundleError(ValueError):
     pass
 
 
-def make_bundle(store: Store) -> bytes:
+def make_bundle(store: Store, with_headers: bool = True) -> bytes:
     files = {}
     for name in sorted(os.listdir(store.dir)):
         if _BUNDLE_NAME.fullmatch(name):
             with open(os.path.join(store.dir, name), "rb") as fh:
                 files[name] = base64.b64encode(fh.read()).decode("ascii")
-    return json.dumps({"format": BUNDLE_FORMAT, "files": files}, indent=1, sort_keys=True).encode("ascii") + b"\n"
+    names = store.header_names() if with_headers else []
+    for name in names:
+        with open(os.path.join(store.headers_dir, name), "rb") as fh:
+            files[name] = base64.b64encode(fh.read()).decode("ascii")
+    doc = {"format": BUNDLE_FORMAT_V2 if names else BUNDLE_FORMAT, "files": files}
+    return json.dumps(doc, indent=1, sort_keys=True).encode("ascii") + b"\n"
 
 
 def unpack_bundle(data: bytes, root: str) -> Store:
-    """Write a bundle's files into root/statements. Bundles come from strangers: only exact proof file
-    names are accepted (no paths), sizes are capped, and verification still judges every byte."""
+    """Write a bundle's files into root/statements (and root/headers for v2). Bundles come from strangers:
+    only exact proof file names are accepted (no paths), sizes are capped, and verification still judges
+    every byte."""
     if len(data) > MAX_BUNDLE:
         raise BundleError("bundle larger than 16 MiB")
     try:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BundleError(f"not a keyanchor bundle: {exc}") from exc
-    if not isinstance(doc, dict) or doc.get("format") != BUNDLE_FORMAT or not isinstance(doc.get("files"), dict):
-        raise BundleError(f"not a keyanchor bundle (expected format {BUNDLE_FORMAT})")
+    if not isinstance(doc, dict) or doc.get("format") not in (BUNDLE_FORMAT, BUNDLE_FORMAT_V2) \
+            or not isinstance(doc.get("files"), dict):
+        raise BundleError(f"not a keyanchor bundle (expected format {BUNDLE_FORMAT} or {BUNDLE_FORMAT_V2})")
+    v2 = doc["format"] == BUNDLE_FORMAT_V2
     store = Store(root)
     os.makedirs(store.dir, exist_ok=True)
     for name, encoded in doc["files"].items():
-        if not isinstance(name, str) or not _BUNDLE_NAME.fullmatch(name) or not isinstance(encoded, str):
+        is_header = v2 and isinstance(name, str) and bool(_HEADER_NAME.fullmatch(name))
+        if not isinstance(name, str) or not (is_header or _BUNDLE_NAME.fullmatch(name)) or not isinstance(encoded, str):
             raise BundleError(f"unexpected bundle entry {str(name)[:80]!r}")
         try:
             content = base64.b64decode(encoded, validate=True)
         except binascii.Error as exc:
             raise BundleError(f"bundle entry {name} is not base64") from exc
-        with open(os.path.join(store.dir, name), "wb") as fh:
+        folder = store.headers_dir if is_header else store.dir
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "wb") as fh:
             fh.write(content)
     return store
