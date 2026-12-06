@@ -17,7 +17,7 @@ signing key.
 | 7 | An independent second implementation that passes the same verdicts | ⏳ |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand |
-| 10 | Post-quantum key on a hardware device, moved there with *Replace my key* | 👀 waiting for hardware + OpenSSH |
+| 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | 📋 planned for 0.2.0 |
 | 12 | keyanchor for Mac: a small app to see, back up, replace and revoke your keys | 💡 on demand |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
@@ -45,7 +45,7 @@ trustworthy provider exists.
 Today the post-quantum key is a passphrase-protected file (`~/.ssh/id_mldsa44_ed25519`), backed up in a
 password manager. That is acceptable because it signs rarely: the binding, rotations and releases.
 
-No device can hold OpenSSH's `ssh-mldsa44-ed25519` key yet (December 2026):
+No device can hold OpenSSH's `ssh-mldsa44-ed25519` key (December 2026):
 
 | Device | Status |
 |---|---|
@@ -53,7 +53,17 @@ No device can hold OpenSSH's `ssh-mldsa44-ed25519` key yet (December 2026):
 | Apple Secure Enclave (macOS/iOS 26) | ML-DSA-65/87 only; no ML-DSA-44 and no Ed25519, so not this hybrid key |
 | Nitrokey 3, SoloKeys Solo 2 | no OpenSSH `ssh-mldsa44-ed25519` support yet |
 
-When a device and OpenSSH support meet, nothing in keyanchor's format has to change: *Replace my key*
+**The likely first path is the Mac's Secure Enclave.** OpenSSH's development tree added a second hybrid
+on 2026-12-05, `ssh-mldsa87-p384` (ML-DSA-87 + ECDSA P-384, not yet released, off by default). Both halves
+fit the Secure Enclave on Apple silicon: ML-DSA-87 through CryptoKit, and P-384 through the `SecKey` API,
+as reported with an end-to-end `ssh-keygen -Y sign` test in
+[Secretive issue #889](https://github.com/maxgoedjen/secretive/issues/889) (community report, not yet
+confirmed by Apple). An SSH agent holding such a key, with Touch ID per signature, would sign keyanchor
+statements without the private key ever leaving the chip; keyanchor already signs through an agent
+(`--pq key.pub`).
+
+What keyanchor needs, once an OpenSSH release ships the type: accept `ssh-mldsa87-p384` as `pq_key` in
+the spec (today only `ssh-mldsa44-ed25519`), with tests against real keys. Then *Replace my key*
 (`keyanchor rotate`) hands the identity from the file key to the hardware key, anchored in Bitcoin like
 every other step. A home-built firmware is not planned: a signing device without side-channel hardening
 would be weaker than the passphrase-protected file it replaces.
