@@ -13,11 +13,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from keyanchor.render import _GRADIENT, _PIXELS, _WIDTH  # noqa: E402
 
 WIDTH, HEIGHT = 880, 220
-CELL = 14
-LOGO_X, LOGO_Y = 44, 40
-TEXT_X = 268
+CELL = 12
+LOGO_X, LOGO_Y = 48, 52
+DIVIDER_X = 236
+TEXT_X = 264
 STORM = "#c084fc"
-SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
+# The system UI face (SF Pro on Apple, Segoe UI Variable on Windows); SVG images cannot load web fonts.
+SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI Variable Display', 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
+MONO = "ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace"
 DURATION_S = 3.2
 
 
@@ -56,25 +59,33 @@ def main() -> None:
         "100%{transform:none;opacity:1}}"
         "@media (prefers-reduced-motion:reduce){g.p rect{animation:none}}"
     )
-    title = "Link your SSH key to a post-quantum key"
-    aria = f"keyanchor: {title} — before anyone can fake it. A Bitcoin timestamp proves your new key came first."
+    line1, line2 = "Link your SSH key to a post-quantum key", "before anyone can fake it."
+    sub = "A Bitcoin timestamp proves your new key came first."
+    aria = f"keyanchor: {line1} — {line2} {sub}"
+    stops = "".join(f'<stop offset="{i / (len(_GRADIENT) - 1):g}" stop-color="{_colour(i / (len(_GRADIENT) - 1))}"/>'
+                    for i in range(len(_GRADIENT)))
     print(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" '
         f'role="img" aria-label="{escape(aria)}">\n'
         '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
         '<stop offset="0" stop-color="#140f2e"/><stop offset=".55" stop-color="#0b1426"/>'
-        '<stop offset="1" stop-color="#0a0f1a"/></linearGradient></defs>\n'
+        '<stop offset="1" stop-color="#0a0f1a"/></linearGradient>'
+        f'<linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="{TEXT_X}" y1="0" x2="{TEXT_X + 340}" y2="0">'
+        f"{stops}</linearGradient></defs>\n"
         f"<style>{css}</style>\n"
         f'<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="url(#bg)" stroke="#1e3a5f"/>\n'
         f'<g class="p">{"".join(cells)}</g>\n'
-        f'<text x="{TEXT_X}" y="70" fill="#f1f5f9" font-family="{SANS}" font-size="30" font-weight="800" '
-        'letter-spacing="-0.5">keyanchor</text>\n'
-        f'<text x="{TEXT_X}" y="114" fill="#f1f5f9" font-family="{SANS}" font-size="24" font-weight="800">'
-        f"{escape(title)}</text>\n"
-        f'<text x="{TEXT_X}" y="144" fill="#f1f5f9" font-family="{SANS}" font-size="24" font-weight="800">'
-        "— before anyone can fake it.</text>\n"
-        f'<text x="{TEXT_X}" y="180" fill="#94a3b8" font-family="{SANS}" font-size="15">'
-        "A Bitcoin timestamp proves your new key came first.</text>\n"
+        f'<line x1="{DIVIDER_X}" y1="52" x2="{DIVIDER_X}" y2="172" stroke="#1e3a5f"/>\n'
+        f'<text x="{TEXT_X}" y="62" fill="#22d3ee" font-family="{MONO}" font-size="12" font-weight="700" '
+        'letter-spacing="2.4">KEYANCHOR</text>\n'
+        f'<text x="{TEXT_X + 112}" y="62" fill="#64748b" font-family="{MONO}" font-size="12" letter-spacing="2.4">'
+        "· POST-QUANTUM IDENTITY</text>\n"
+        f'<text x="{TEXT_X}" y="108" fill="#f8fafc" font-family="{SANS}" font-size="28" font-weight="700" '
+        f'letter-spacing="-0.6">{escape(line1)}</text>\n'
+        f'<text x="{TEXT_X}" y="142" fill="url(#ink)" font-family="{SANS}" font-size="28" font-weight="700" '
+        f'letter-spacing="-0.6">{escape(line2)}</text>\n'
+        f'<text x="{TEXT_X}" y="176" fill="#94a3b8" font-family="{SANS}" font-size="15" letter-spacing="0.1">'
+        f"{escape(sub)}</text>\n"
         "</svg>"
     )
 
