@@ -149,7 +149,10 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
             row.details.extend(chain.notes)
 
     # Asked about specific content? Show only that; the store's other countersignatures are noise then.
-    for address, status in () if subjects else report.countersigns.items():
+    # Oldest first, by Bitcoin block (the only sound order); not yet anchored ones last.
+    by_height = sorted(report.countersigns.items(),
+                       key=lambda pair: (report.statements[pair[0]].anchor.height or float("inf"), pair[0]))
+    for address, status in () if subjects else by_height:
         item = report.loaded[address]
         result = report.statements[address]
         if status == VERIFIED:

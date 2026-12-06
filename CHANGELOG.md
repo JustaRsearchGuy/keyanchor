@@ -4,8 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
-## Unreleased
+## 0.2.1
 
+Fixes and a conformance suite; no format change. Update with `brew upgrade keyanchor` or
+`pipx upgrade keyanchor`.
+
+- `verify` lists countersigned releases oldest first, by Bitcoin block; before, their order looked random.
 - **Conformance vectors** in `spec/vectors/` (SPEC §11): 24 bundles with the verdict the spec requires, for
   second implementations (roadmap item 7). The reference implementation passes them in CI.
 - A countersignature whose signer's anchor cannot be checked (for example a tampered stored block header,

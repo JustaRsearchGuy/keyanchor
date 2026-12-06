@@ -335,6 +335,13 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(report.countersigns[late_old], "refuted")
         self.assertEqual(report.overall, "refuted")
 
+    def test_countersignatures_are_listed_oldest_block_first(self):
+        self.bind(self.pq1, 100)
+        signed = {t: self.countersign(self.pq1, t) for t in (400, 200, 500, 300)}  # store order is by hash
+        titles = [row.title for row in render.rows(self.verify()) if row.kind == "File"]
+        expected = [os.path.basename(self.store.load(signed[t]).statement["items"][0]["name"]) for t in sorted(signed)]
+        self.assertEqual(titles, expected)
+
     def test_earliest_anchored_binding_wins(self):
         self.bind(self.pq1, 200)
         first = self.bind(self.pq2, 100)
