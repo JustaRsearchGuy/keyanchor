@@ -1,0 +1,35 @@
+{
+ "description": "One byte of the stored header 978942.hdr (the binding's block) is changed, so its proof-of-work fails: offline this is unverifiable, never refuted.",
+ "mode": "offline",
+ "subjects": [
+  {
+   "kind": "git-tree",
+   "tree_sha256": "366092a3bee238ca31704e48e79e8c6035ae23aa5993d7c7948f2e0ab470d683"
+  },
+  {
+   "kind": "git-tree",
+   "tree_sha256": "a6e1d51f0eb95b623e9a34bbb879e40dc73cbd3543e276fd6d22725f33af485c"
+  },
+  {
+   "kind": "git-tree",
+   "tree_sha256": "d0db82bc4edb7c0ac0878a1885ee54e295a692794f456af8070c03d1169566d9"
+  }
+ ],
+ "expected": {
+  "overall": "unverifiable",
+  "countersigns": {
+   "a0f6c21491c1a10f1243691d35c2c31fbed1291780b701365b4d7100e93ecf0b": "unverifiable",
+   "be94b216e40a3eb670af1aeffcd50d083b8796f95a6ce9c5214e453cd319f6d6": "unverifiable",
+   "f4be01b64e7c190d5aaf8e119b4ee702e1a10c8f66e6976ef908e9aafb0c35ac": "unverifiable"
+  },
+  "subjects": [
+   "unverifiable",
+   "unverifiable",
+   "unverifiable"
+  ]
+ },
+ "difficulty": {
+  "484": 386012787,
+  "485": 386003107
+ }
+}

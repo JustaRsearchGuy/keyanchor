@@ -1,0 +1,17 @@
+{
+ "description": "Two bindings of the same classical key in the same block: the chain is undecidable.",
+ "mode": "chain",
+ "subjects": [],
+ "expected": {
+  "overall": "unverifiable",
+  "countersigns": {},
+  "subjects": []
+ },
+ "chain": {
+  "900100": "427bbfa74e8591b811ef637bedba26c5d91f0de32a666e46157ffc4936b0d2f2",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7",
+  "900120": "6b54044426e56dc3b62b07b3bfc986d606191dc65f54e21158574c390e4754e5",
+  "900200": "cdb621789c1f3bb2d2c8a1a5cfbfff1d5a033452d0d7119661f7ae799905b02b",
+  "900210": "58b9d8398b704037c94e79a962a261a384ae1aba78805dcba0c5b623207784e9"
+ }
+}

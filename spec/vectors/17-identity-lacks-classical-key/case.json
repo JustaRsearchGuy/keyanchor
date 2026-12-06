@@ -1,0 +1,24 @@
+{
+ "description": "The binding's GitHub key snapshot does not list its own classical key.",
+ "mode": "chain",
+ "subjects": [],
+ "expected": {
+  "overall": "refuted",
+  "countersigns": {},
+  "subjects": []
+ },
+ "chain": {
+  "900050": "57ec50b22b6fe4355c170f7e8f8b38c8e05667cca0eb53dd7d2debf64497dc6f",
+  "900100": "45e1be1bff55b8d2ee5d7d0ea2521edfa15df6552a4c7b3b081b89239ea0fc28",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7",
+  "900120": "6b54044426e56dc3b62b07b3bfc986d606191dc65f54e21158574c390e4754e5",
+  "900150": "78cdacff97abaa7fff92ef547c52bd9055f9653226b3a84f283057a78c713e27",
+  "900200": "cdb621789c1f3bb2d2c8a1a5cfbfff1d5a033452d0d7119661f7ae799905b02b",
+  "900210": "58b9d8398b704037c94e79a962a261a384ae1aba78805dcba0c5b623207784e9",
+  "900300": "67f07fd0a610e15e7ab00633e296c62bec0a7b7e5ddc497e1e745e58a212b4d8",
+  "900310": "760e655c89d9b31f720d2f6a80ef4aaf1bc113c7fc0bb4b2cd6b324de7b72a7b",
+  "900320": "03c5f3c9967f5dc1109ef9552ba34bb1569c8e4102cacb177f69e28630c983ff",
+  "900400": "20fc0189b99087779134062ac42b45105b835e4c581a539f6ec99cc1883fe573",
+  "900500": "bcb69f4d37ef0b2511d23af2f861ea91316db45dbe6305d6ddaa02dd79b58826"
+ }
+}

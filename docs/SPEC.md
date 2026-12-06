@@ -245,3 +245,23 @@ and one countersignature covering F, never other countersignatures. A verifier c
 with F as the content of §7; nothing else about the format differs. A proof holding more than one identity
 (§6) cannot show which one signed F: a verifier MUST NOT name a signer for it and SHOULD report it as
 unverifiable.
+
+## 11. Conformance vectors
+
+`spec/vectors/<case>/` holds one case each: `bundle.json`, the exact bytes a verifier receives as a release
+bundle (§8), and `case.json`:
+
+| member | meaning |
+|---|---|
+| `description` | what the case tests |
+| `mode` | `chain`: the Bitcoin chain is the `chain` member; `offline`: no chain, only the bundle's headers (§5.1) |
+| `chain` | `chain` mode: `{"<height>": "<Merkle root>"}`, hex in internal byte order (the bytes the proof's message must equal). A height not listed cannot be read: its anchors are unverifiable |
+| `difficulty` | `offline` mode: `{"<period>": nBits}`, the difficulty periods (`height // 2016`) the verifier knows |
+| `subjects` | content to check (§7): `{"kind": "file", "sha256": …}` or `{"kind": "git-tree", "tree_sha256": …}`, matched against countersign items of that kind |
+| `expected` | `{"bundle": "rejected"}` when §8 requires rejecting the bundle; otherwise `overall` (the store's status, §6), `countersigns` (`{address: status}` for every countersign statement, §6.5) and `subjects` (one status per subject, in order, §7) |
+
+A conforming verifier reaches every `expected` value; the wording of its output is free. Chain cases use
+synthetic anchors (one appended nonce and a SHA-256 step per proof) on a stand-in chain; offline cases use
+this repository's real proofs and headers. Any change to §2–§8 updates the vectors in the same change.
+`scripts/make-vectors.py` regenerates them and refuses to write a case on which the reference
+implementation disagrees.

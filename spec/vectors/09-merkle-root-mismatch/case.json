@@ -1,0 +1,14 @@
+{
+ "description": "The chain's block 900100 has another Merkle root than the proof commits to.",
+ "mode": "chain",
+ "subjects": [],
+ "expected": {
+  "overall": "refuted",
+  "countersigns": {},
+  "subjects": []
+ },
+ "chain": {
+  "900100": "0000000000000000000000000000000000000000000000000000000000000000",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7"
+ }
+}

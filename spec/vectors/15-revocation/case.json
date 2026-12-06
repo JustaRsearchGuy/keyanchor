@@ -1,0 +1,37 @@
+{
+ "description": "p1 is revoked at block 900150: its countersignature in block 900110 stays verified, the one in block 900310 is refuted.",
+ "mode": "chain",
+ "subjects": [
+  {
+   "kind": "file",
+   "sha256": "84037955f49101fd44902ac0fee7f94970c3446c7ec9aa8f0315ea4c3cd08103"
+  },
+  {
+   "kind": "file",
+   "sha256": "21cd041cf03e63c5843581ca9de223d2cd49771325abb0eb0ed0efd4247534c8"
+  }
+ ],
+ "expected": {
+  "overall": "refuted",
+  "countersigns": {
+   "83b4774e2d39c9bc8da57b9e5748a284ae5d1e56faa039ed9db5e8cb63f12d48": "verified",
+   "389db48048d793a0bcd207f3ea7003102c211618c3b71236ea5d0060cc3d2800": "refuted"
+  },
+  "subjects": [
+   "verified",
+   "refuted"
+  ]
+ },
+ "chain": {
+  "900050": "57ec50b22b6fe4355c170f7e8f8b38c8e05667cca0eb53dd7d2debf64497dc6f",
+  "900100": "45e1be1bff55b8d2ee5d7d0ea2521edfa15df6552a4c7b3b081b89239ea0fc28",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7",
+  "900120": "6b54044426e56dc3b62b07b3bfc986d606191dc65f54e21158574c390e4754e5",
+  "900150": "78cdacff97abaa7fff92ef547c52bd9055f9653226b3a84f283057a78c713e27",
+  "900200": "cdb621789c1f3bb2d2c8a1a5cfbfff1d5a033452d0d7119661f7ae799905b02b",
+  "900210": "58b9d8398b704037c94e79a962a261a384ae1aba78805dcba0c5b623207784e9",
+  "900300": "67f07fd0a610e15e7ab00633e296c62bec0a7b7e5ddc497e1e745e58a212b4d8",
+  "900310": "760e655c89d9b31f720d2f6a80ef4aaf1bc113c7fc0bb4b2cd6b324de7b72a7b",
+  "900320": "03c5f3c9967f5dc1109ef9552ba34bb1569c8e4102cacb177f69e28630c983ff"
+ }
+}

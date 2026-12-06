@@ -1,0 +1,21 @@
+{
+ "description": "A bundle with no statements.",
+ "mode": "chain",
+ "subjects": [
+  {
+   "kind": "file",
+   "sha256": "84037955f49101fd44902ac0fee7f94970c3446c7ec9aa8f0315ea4c3cd08103"
+  }
+ ],
+ "expected": {
+  "overall": "unverifiable",
+  "countersigns": {},
+  "subjects": [
+   "refuted"
+  ]
+ },
+ "chain": {
+  "900100": "45e1be1bff55b8d2ee5d7d0ea2521edfa15df6552a4c7b3b081b89239ea0fc28",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7"
+ }
+}

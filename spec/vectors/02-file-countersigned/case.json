@@ -1,0 +1,28 @@
+{
+ "description": "A countersignature by the bound key covers app.tar.gz; another file is not covered.",
+ "mode": "chain",
+ "subjects": [
+  {
+   "kind": "file",
+   "sha256": "84037955f49101fd44902ac0fee7f94970c3446c7ec9aa8f0315ea4c3cd08103"
+  },
+  {
+   "kind": "file",
+   "sha256": "21cd041cf03e63c5843581ca9de223d2cd49771325abb0eb0ed0efd4247534c8"
+  }
+ ],
+ "expected": {
+  "overall": "verified",
+  "countersigns": {
+   "83b4774e2d39c9bc8da57b9e5748a284ae5d1e56faa039ed9db5e8cb63f12d48": "verified"
+  },
+  "subjects": [
+   "verified",
+   "refuted"
+  ]
+ },
+ "chain": {
+  "900100": "45e1be1bff55b8d2ee5d7d0ea2521edfa15df6552a4c7b3b081b89239ea0fc28",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7"
+ }
+}

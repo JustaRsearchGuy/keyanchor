@@ -1,0 +1,14 @@
+{
+ "description": "The binding has no .ots proof at all.",
+ "mode": "chain",
+ "subjects": [],
+ "expected": {
+  "overall": "pending",
+  "countersigns": {},
+  "subjects": []
+ },
+ "chain": {
+  "900100": "45e1be1bff55b8d2ee5d7d0ea2521edfa15df6552a4c7b3b081b89239ea0fc28",
+  "900110": "b63f7a5f2fe7f9764fcfff60fe68f15a457ebf40989964f1a641b549fe73dda7"
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "description": "The anchoring block is not in the chain the verifier can read.",
+ "mode": "chain",
+ "subjects": [],
+ "expected": {
+  "overall": "unverifiable",
+  "countersigns": {},
+  "subjects": []
+ },
+ "chain": {}
+}

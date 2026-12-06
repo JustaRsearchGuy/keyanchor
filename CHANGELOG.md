@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
+## Unreleased
+
+- **Conformance vectors** in `spec/vectors/` (SPEC §11): 22 bundles with the verdict the spec requires, for
+  second implementations (roadmap item 7). The reference implementation passes them in CI.
+- A countersignature whose signer's anchor cannot be checked (for example a tampered stored block header,
+  offline) is now unverifiable instead of pending, as SPEC §6.5 says: waiting would not fix it.
+
 ## 0.2.0
 
 Touch ID, verification without internet, two block explorers, Finder right-click, automatic Bitcoin proofs

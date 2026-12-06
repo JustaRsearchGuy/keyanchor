@@ -300,7 +300,9 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
             root = root_binding(signer)
             undecided = chain_of_key.get(root.statement["classical_key"]) if root else None
             if signer in results and results[signer].signatures == VERIFIED and results[signer].anchor.status != "anchored":
-                countersigns[item.address] = PENDING
+                # SPEC §6.5: the countersignature takes the undecided signer's status (pending, or unverifiable
+                # when the signer's anchor cannot be checked), never better.
+                countersigns[item.address] = worst(PENDING, _anchor_status(results[signer].anchor))
             elif undecided is not None and undecided.status != VERIFIED:
                 countersigns[item.address] = undecided.status  # chain stopped at an open question
                 result.notes.append("signer's key chain is not resolved yet")
