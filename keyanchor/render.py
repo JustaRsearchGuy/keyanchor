@@ -51,12 +51,17 @@ _ASCII = str.maketrans({"·": "-", "…": "...", "→": "->", "←": "<-", "✔"
 WAITING = "waiting for Bitcoin confirmation"
 NEXT_STEP = "next: run `keyanchor upgrade` in a few hours, then verify again"
 NEXT_STEP_BUNDLE = "next: this bundle predates the Bitcoin confirmation; get a newer one from the publisher"
-NOT_STAMPED = "not sent to Bitcoin yet: run `keyanchor stamp` (or Check my status in the menu)"
+NOT_SENT = "not sent to Bitcoin yet"
+STAMP_HINT = ": run `keyanchor stamp` (or Check my status in the menu)"
 
 
-def _not_yet(anchor: AnchorResult) -> str:
-    """A pending proof waits for the calendars; a missing one never reached them and will not arrive by itself."""
-    return "◷ " + NOT_STAMPED if anchor.status == "missing" else "◷ waiting, usually 1-3 hours"
+def _not_yet(anchor: AnchorResult, local: bool) -> str:
+    """Why an anchor is not there yet. Only the owner of a local store can stamp; a bundle's reader cannot."""
+    if anchor.status == "unstamped":
+        return NOT_SENT + (STAMP_HINT if local else "")
+    if anchor.status == "missing":
+        return "timestamp proof holds no attestations"
+    return WAITING
 
 
 @dataclass
@@ -101,7 +106,8 @@ def _github_user(statement: dict) -> Optional[dict]:
     return statement.get("identity", {}).get("github")
 
 
-def rows(report: Report, subjects: Sequence[Subject] = ()) -> List[Row]:
+def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -> List[Row]:
+    """local: the store is the reader's own (.keyanchor/), not a downloaded bundle; only then suggest stamping."""
     out: List[Row] = []
     for chain in report.chains:
         bindings = [(address, item) for address, item in report.loaded.items() if item.type == "binding"
@@ -125,7 +131,8 @@ def rows(report: Report, subjects: Sequence[Subject] = ()) -> List[Row]:
                 row.details += _key_fields("Post-quantum key", item.statement["pq_key"])
                 row.details.append(_field("Signatures", "✔ both keys signed the link" if result.signatures == VERIFIED
                                           else "✘ " + "; ".join(result.notes)))
-                row.details.append(_field("Bitcoin proof", _not_yet(result.anchor) if chain.status == PENDING
+                waiting = "waiting, usually 1-3 hours" if result.anchor.status == "pending" else _not_yet(result.anchor, local)
+                row.details.append(_field("Bitcoin proof", "◷ " + waiting if chain.status == PENDING
                                           else result.anchor.detail))
         if chain.status != PENDING:
             row.details.extend(chain.notes)
@@ -137,7 +144,7 @@ def rows(report: Report, subjects: Sequence[Subject] = ()) -> List[Row]:
         if status == VERIFIED:
             detail = f"vouched by the post-quantum key · {_block(result.anchor.height, result.anchor.time)}"
         elif status == PENDING:
-            detail = f"signature valid · {WAITING if result.anchor.status != 'missing' else NOT_STAMPED}"
+            detail = f"signature valid · {_not_yet(result.anchor, local)}"
         else:
             detail = "; ".join(result.notes + ([result.anchor.detail] if result.anchor.status != "anchored" else []))
         entries = [] if item.problems else item.statement["items"]
@@ -304,8 +311,14 @@ def say(stream: TextIO, status: Optional[str], message: str) -> None:
 def waiting(stream: TextIO, message: str) -> Iterator[None]:
     """A dim 'please wait' line while the network is slow, erased afterwards; terminals only, never in piped output."""
     live = stream.isatty() and os.environ.get("TERM") != "dumb"
-    if live:
-        stream.write(style(stream, "2", f"     {message} {'…' if use_unicode(stream) else '...'}"))
+    if live:  # one row only: \r\033[K cannot erase a line that wrapped
+        dots = "…" if use_unicode(stream) else "..."
+        try:
+            width = os.get_terminal_size(stream.fileno()).columns - 1  # the stream we write to, not stdout
+        except OSError:
+            width = 79
+        line = f"     {message} {dots}"
+        stream.write(style(stream, "2", line if len(line) <= width else line[:max(width - len(dots), 0)] + dots))
         stream.flush()
     try:
         yield
@@ -350,7 +363,7 @@ def quantum_safe(report: Report) -> Optional[List[str]]:
 
 
 def text(report: Report, subjects: Sequence[Subject], overall: str, store: str, color: bool, unicode: bool,
-         next_step: str = NEXT_STEP) -> str:
+         next_step: str = NEXT_STEP, local: bool = True) -> str:
     icons = ICONS if unicode else ASCII_ICONS
 
     def paint(code: str, s: str) -> str:
@@ -358,7 +371,7 @@ def text(report: Report, subjects: Sequence[Subject], overall: str, store: str, 
 
     count = len(report.statements)
     lines = ["  " + paint("1;96", "keyanchor") + paint("2", f"  {store} · {count} statement{'s' * (count != 1)}"), ""]
-    shown = rows(report, subjects)
+    shown = rows(report, subjects, local)
     for row in shown:
         title = _accent(row.title) if color else row.title
         lines.append(f"  {paint(COLORS[row.status], icons[row.status])}  {paint(BRAND, f'{row.kind:<9}')} {title}")
@@ -378,14 +391,14 @@ def text(report: Report, subjects: Sequence[Subject], overall: str, store: str, 
     return out if unicode else out.translate(_ASCII)
 
 
-def markdown(report: Report, subjects: Sequence[Subject], overall: str) -> str:
+def markdown(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True) -> str:
     def cell(s: str) -> str:
         return s.replace("|", "\\|")
 
     headline, sentence = HEADLINES[overall].split("  ", 1)
     lines = [f"### {MD_ICONS[overall]} keyanchor: {headline.lower()}", "", sentence[0].upper() + sentence[1:] + ".", "",
              "| | What | Details |", "|---|---|---|"]
-    shown = rows(report, subjects)
+    shown = rows(report, subjects, local)
     for row in shown:
         details = "<br>".join(cell(_markdown_detail(d)) for d in row.details)
         lines.append(f"| {MD_ICONS[row.status]} | **{row.kind}** {cell(row.title)} | {details} |")
@@ -404,6 +417,6 @@ def _markdown_detail(detail: str) -> str:
     return detail.strip()
 
 
-def as_json(report: Report, subjects: Sequence[Subject], overall: str) -> str:
-    payload: Dict[str, object] = {"overall": overall, "rows": [asdict(row) for row in rows(report, subjects)]}
+def as_json(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True) -> str:
+    payload: Dict[str, object] = {"overall": overall, "rows": [asdict(row) for row in rows(report, subjects, local)]}
     return json.dumps(payload, indent=2, ensure_ascii=False)

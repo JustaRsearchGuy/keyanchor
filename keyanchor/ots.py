@@ -367,7 +367,7 @@ def esplora_lookup(base: str = DEFAULT_EXPLORER) -> BlockLookup:
 
 @dataclass
 class AnchorResult:
-    status: str  # anchored | pending | missing | refuted | unverifiable
+    status: str  # anchored | pending | missing | unstamped | refuted | unverifiable
     time: Optional[int] = None  # block header time: display only, not monotonic across blocks
     height: Optional[int] = None  # block height: the only sound order between anchors
     detail: str = ""

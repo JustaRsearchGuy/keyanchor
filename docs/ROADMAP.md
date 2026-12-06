@@ -19,7 +19,7 @@ signing key.
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand |
 | 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | 📋 planned for 0.2.0 |
-| 12 | keyanchor for Mac: a small app to see, back up, replace and revoke your keys | 💡 on demand |
+| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) on top of the same CLI | 💡 after 0.2.0, on demand |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** |

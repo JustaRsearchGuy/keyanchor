@@ -506,8 +506,15 @@ class FlowTest(unittest.TestCase):
         # Set up offline: before the fix the menu said "waiting, usually 1-3 hours" forever, with no way to stamp.
         address = self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
         code, out = self.run_cli("verify", "--offline")
-        self.assertIn("not sent to Bitcoin yet", out)
+        self.assertIn("not sent to Bitcoin yet: run `keyanchor stamp`", out)
         self.assertNotIn("usually 1-3 hours", out)
+        bundle = os.path.join(self.tmp.name, "b.json")
+        self.assertEqual(self.run_cli("bundle", "-o", bundle)[0], 0)
+        code, out = self.run_cli("verify", "--offline", "--bundle", bundle)
+        self.assertIn("not sent to Bitcoin yet", out)
+        self.assertNotIn("keyanchor stamp", out)  # a downloader cannot stamp the publisher's statements
+        with open(os.path.join(self.store.dir, "notes.json"), "w") as fh:
+            fh.write("{}")  # a stray file in the store: never sent to a calendar, never breaks the menu
         home = self._home_with_pq()
         sent = []
 
@@ -523,6 +530,7 @@ class FlowTest(unittest.TestCase):
         with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("1\n7\n")), \
                 mock.patch.object(cli, "_stamp", calendars):
             code, out = self.run_cli("setup")
+        self.assertEqual(code, 0, out)
         self.assertEqual(sent, [address])
         self.assertIn("waiting, usually 1-3 hours", out)  # now it really is waiting
 
@@ -540,6 +548,25 @@ class FlowTest(unittest.TestCase):
         self.assertIn("v1 is already signed", out)
         self.assertIn("nothing to sign", out)
         self.assertEqual(len(self.store.addresses()), before)
+
+    def test_a_refuted_earlier_signature_does_not_block_signing_again(self):
+        repo = self.tmp.name
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        git(repo, "tag", "v1")
+        binding = self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        broken = self.new_statement("countersign", "--pq", self.pq1, "--ref", "v1", "--repo", repo)
+        shutil.copy(self.store._path(binding, ".pq.sig"), self.store._path(broken, ".signer.sig"))  # wrong signature
+        self.assertEqual(verify_store(self.store, None).countersigns[broken], "refuted")
+        later = int(cli.time.time()) + 60  # re-signing happens later, so the new statement gets its own address
+        with mock.patch.object(cli.time, "time", return_value=later):
+            code, out = self._setup("2\n\n\n7\n", self._home_with_pq())  # sign, tag v1, no files, quit
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("already signed", out)
+        self.assertIn("signed countersign", out)
+        statuses = verify_store(self.store, None).countersigns
+        self.assertEqual(sorted(statuses.values()), ["pending", "refuted"])  # the broken one, and a valid new one
 
     def test_setup_onboards_a_new_user_step_by_step(self):
         home = self._home_with_pq()

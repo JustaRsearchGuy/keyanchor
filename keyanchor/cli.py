@@ -294,7 +294,7 @@ def cmd_countersign(args: argparse.Namespace) -> int:
 
 def cmd_stamp(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
-    todo = [a for a, item in store.load_all().items() if item.ots is None]
+    todo = [a for a, item in store.load_all().items() if item.ots is None and not item.problems]
     if not todo:
         render.say(sys.stdout, VERIFIED, "every statement already has a timestamp")
     return EXIT_CODES["unverifiable"] if _stamp(store, todo) else 0
@@ -437,7 +437,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def _verify_online(store: Store, explorer: str) -> Report:
     """verify_store against an explorer, with a 'please wait' line: each block is a few seconds of HTTPS."""
-    with render.waiting(sys.stderr, f"checking Bitcoin blocks at {urlsplit(explorer).hostname}"):
+    with render.waiting(sys.stderr, f"checking Bitcoin blocks at {urlsplit(explorer).hostname or explorer}"):
         return verify_store(store, ots.esplora_lookup(explorer))
 
 
@@ -447,13 +447,15 @@ def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
     report = verify_store(store, None) if args.offline else _verify_online(store, args.explorer)
     subjects = check_subjects(report, args.file or [], args.ref or [], args.repo) if args.file or args.ref else []
     overall = worst(report.overall, *(s.status for s in subjects))
+    local = not args.bundle  # a downloaded bundle's reader cannot stamp the publisher's statements
     if args.format == "json":
-        print(render.as_json(report, subjects, overall))
+        print(render.as_json(report, subjects, overall, local))
     elif args.format == "markdown":
-        print(render.markdown(report, subjects, overall))
+        print(render.markdown(report, subjects, overall, local))
     else:
         hint = render.NEXT_STEP_BUNDLE if args.bundle else args.next_step
-        print(render.text(report, subjects, overall, label, render.use_color(sys.stdout), render.use_unicode(sys.stdout), hint))
+        print(render.text(report, subjects, overall, label, render.use_color(sys.stdout), render.use_unicode(sys.stdout),
+                          hint, local))
     if args.details:
         print("\n" + format_report(report))
     if args.live_github:  # informational, never changes the verdict; stderr keeps json/markdown clean

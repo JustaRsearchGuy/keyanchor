@@ -17,7 +17,7 @@ from .cli import (DEFAULT_PQ_KEY, HANDLED_ERRORS, CliError, _home, _upgrade_all,
 from .prompt import Cancelled, ask, choose, confirm
 from .ssh import SshError, parse_public_key
 from .store import Loaded, Store
-from .verify import PENDING, REFUTED, UNVERIFIABLE, VERIFIED
+from .verify import PENDING, REFUTED, UNVERIFIABLE, VERIFIED, verify_store
 
 AGAIN = "next: run `keyanchor` again in a few hours and choose Check my status"
 
@@ -190,7 +190,7 @@ def _header(args: argparse.Namespace, store: Store) -> None:
 
 def _status(args: argparse.Namespace, store: Store) -> None:
     # Set up or signed while offline: nothing reached a calendar, so nothing would ever arrive. Send it now.
-    unstamped = [address for address, item in store.load_all().items() if item.ots is None]
+    unstamped = [item.address for item in _valid(store) if item.ots is None]  # never stray or broken files
     if unstamped:
         cli._stamp(store, unstamped)
     fetched = _upgrade_all(store, loud=False)[2]
@@ -263,11 +263,14 @@ def _sign(args: argparse.Namespace, store: Store) -> None:
 
 
 def _signed_commit(store: Store, commit: str) -> Optional[str]:
-    """Address of a valid release signature that already covers this commit, if any."""
-    for item in _valid(store):
-        if item.type == "countersign" and any(part.get("commit") == commit for part in item.statement["items"]):
-            return item.address
-    return None
+    """Address of a release signature that already covers this commit and has not failed verification.
+    A refuted one (bad signature, signer not in force) does not count: signing again is the fix."""
+    candidates = [item.address for item in _valid(store) if item.type == "countersign"
+                  and any(part.get("commit") == commit for part in item.statement["items"])]
+    if not candidates:
+        return None
+    report = verify_store(store, None)  # offline: signatures and rules only, Bitcoin is not needed here
+    return next((address for address in candidates if report.countersigns.get(address) != REFUTED), None)
 
 
 def _bundle(args: argparse.Namespace, store: Store) -> None:

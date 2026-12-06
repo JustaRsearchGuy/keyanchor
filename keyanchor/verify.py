@@ -142,8 +142,8 @@ def _check_signatures(item: Loaded, all_statements: Dict[str, Loaded], result: S
 
 
 def _check_anchor(item: Loaded, lookup: Optional[ots.BlockLookup]) -> ots.AnchorResult:
-    if item.ots is None:
-        return ots.AnchorResult("missing", detail="no .ots proof; run `keyanchor stamp`")
+    if item.ots is None:  # never reached a calendar: only stamping helps, waiting does not
+        return ots.AnchorResult("unstamped", detail="no .ots proof; `keyanchor stamp` sends it")
     try:
         ts = ots.read_detached(item.ots)
     except ots.OtsError as exc:
@@ -154,7 +154,8 @@ def _check_anchor(item: Loaded, lookup: Optional[ots.BlockLookup]) -> ots.Anchor
 
 
 def _anchor_status(anchor: ots.AnchorResult) -> str:
-    return {"anchored": VERIFIED, "pending": PENDING, "missing": PENDING, "refuted": REFUTED}.get(anchor.status, UNVERIFIABLE)
+    return {"anchored": VERIFIED, "pending": PENDING, "missing": PENDING, "unstamped": PENDING,
+            "refuted": REFUTED}.get(anchor.status, UNVERIFIABLE)
 
 
 def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementResult]) -> List[Chain]:
