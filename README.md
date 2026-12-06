@@ -1,11 +1,5 @@
-<h1 align="center">
-  <img src="docs/logo.svg" alt="" width="112"><br>
-  keyanchor
-</h1>
-
 <p align="center">
-  <b>Link your SSH key to a post-quantum key — before anyone can fake it.</b><br>
-  A Bitcoin timestamp proves your new key came first.
+  <img src="docs/banner.svg" alt="keyanchor: Link your SSH key to a post-quantum key — before anyone can fake it. A Bitcoin timestamp proves your new key came first." width="880">
 </p>
 
 <p align="center">
@@ -56,6 +50,10 @@ announcement as you, and nobody can tell which one is real. keyanchor has your o
 post-quantum key both sign a short hand-over now, and timestamps its hash in Bitcoin through
 [OpenTimestamps](https://opentimestamps.org). Nobody can backdate a Bitcoin block: verifiers trust the
 hand-over that came first.
+
+<p align="center">
+  <img src="docs/fingerprint.svg" alt="After Q-Day a forger can produce a valid-looking key fingerprint, but it is forged. This project's post-quantum key is anchored in Bitcoin block 978,942 and does not change." width="880">
+</p>
 
 <p align="center">
   <img src="docs/how-it-works.svg" alt="Three steps: 1. Today you and your new post-quantum key sign a hand-over anchored in Bitcoin block 978,942. 2. Later a forger breaks your old key and anchors a fake hand-over in a much later block. 3. Anyone verifying compares both: the earliest block wins, trusting your post-quantum key and ignoring the forger's." width="880">

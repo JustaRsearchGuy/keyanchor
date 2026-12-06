@@ -23,8 +23,8 @@ field validation · `verify.py` chain resolution and content checks · `keys.py`
 Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh` (`mode: upgrade`: `scripts/action-upgrade.sh`): the GitHub Action;
 `scripts/build-openssh.sh`: pinned post-quantum `ssh-keygen` for CI; `scripts/demo.sh` + `scripts/ansi2svg.py`
 regenerate the user-guide screenshot `docs/demo.svg` from a real run. Runner from a checkout: `bin/keyanchor`.
-`site/`: the one-page website (`python3 site/build.py` → `site/dist/`; static, no third-party requests; see
-`docs/RELEASING.md` § Website).
+README art: `scripts/banner-svg.py`, `scripts/fingerprint-svg.py`, `scripts/diagram-svg.py` each print one
+`docs/*.svg` (pure CSS animation, still under reduced motion).
 
 ## Test
 `python3 -m unittest discover -s tests -t .` — flow tests need `ssh-keygen` with final `mldsa44-ed25519`

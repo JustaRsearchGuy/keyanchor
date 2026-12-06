@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes docs/how-it-works.svg: python3 scripts/diagram-svg.py > docs/how-it-works.svg
 
-Compact 3-card horizontal timeline (1 · TODAY -> 2 · LATER -> 3 · VERIFY).
+Compact 3-card horizontal timeline (01 · TODAY -> 02 · LATER -> 03 · VERIFY); card 01, the earliest block,
+glows as the winner.
 Pure CSS keyframes fade each step in and loop; reduced-motion and static viewers see all three cards."""
 from html import escape
 
@@ -85,21 +86,25 @@ def animation(count: int) -> str:
 def main() -> None:
     xs = [PAD + i * (CARD_W + GAP) for i in range(3)]  # 28, 316, 604
 
-    card1 = _card(
+    glow = (
+        f'<rect x="{xs[0]}" y="{CARD_Y}" width="{CARD_W}" height="{CARD_H}" rx="10" fill="none" stroke="{CYAN}" '
+        f'stroke-width="3" filter="url(#glow)"/>'
+    )
+    card1 = glow + _card(
         xs[0],
         fill="#0e2a3d",
         stroke=CYAN,
-        eyebrow="1 · TODAY",
+        eyebrow="01 · TODAY",
         title="You sign the hand-over",
         body=["Old SSH key + new PQ key", "both sign the link."],
-        extra=_pill(xs[0], "#2a1d0e", ORANGE, f"Bitcoin block {ANCHOR_BLOCK}", ORANGE, "cannot be backdated", "#fdba74"),
+        extra=_pill(xs[0], "#2a1d0e", ORANGE, f"Bitcoin block {ANCHOR_BLOCK}", ORANGE, "earliest, so it wins", "#fdba74"),
     )
 
     card2 = _arrow(282, 310) + _card(
         xs[1],
         fill="#2d1418",
         stroke=RED,
-        eyebrow="2 · LATER",
+        eyebrow="02 · LATER",
         title="Forger breaks old key",
         body=["Signs a fake hand-over", "to their own key."],
         extra=_pill(xs[1], "#1a2338", "#64748b", "Much later block", "#94a3b8", "valid sig, too late", "#94a3b8"),
@@ -113,7 +118,7 @@ def main() -> None:
         xs[2],
         fill="#0f2a1c",
         stroke=GREEN,
-        eyebrow="3 · VERIFY",
+        eyebrow="03 · VERIFY",
         title="Earliest block wins",
         body=["Anyone checks both proofs:"],
         extra=rows,
@@ -131,7 +136,9 @@ def main() -> None:
         f'<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
         f'<stop offset="0" stop-color="{BG2}"/><stop offset="1" stop-color="{BG}"/></linearGradient>'
         f'<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" '
-        f'orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="{ARROW_COLOR}"/></marker></defs>\n'
+        f'orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="{ARROW_COLOR}"/></marker>'
+        f'<filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/>'
+        f'</filter></defs>\n'
         f'<style>{animation(3)}</style>\n'
         f'<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="url(#bg)" stroke="{BORDER}"/>\n'
         f'{groups}\n'
