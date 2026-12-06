@@ -83,23 +83,21 @@ show which one vouched for the file: do not rely on it. A bundle can leave out o
 proofs you trusted before and compare.
 To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in the checkout.
 
-| | Result | Meaning | What you do |
-|:-:|---|---|---|
-| ✅ | **Verified** | Every proof passed | Compare the publisher's fingerprint, then use the file |
-| ⏳ | **Pending** | Bitcoin has not confirmed it yet | Ask the publisher for an updated bundle in a few hours (`keyanchor upgrade`) |
-| ⚠️ | **Unverifiable** | The check could not finish | Read the reason; retry, or check online |
-| ⛔ | **Refuted** | Forged, tampered, or not covered | Do not use the download |
+| Result | What it means for you |
+|---|---|
+| **verified** | The proofs hold. Compare the publisher's fingerprint, then use the file. |
+| **pending** | Bitcoin hasn't confirmed it yet. Ask the publisher for an updated bundle in a few hours. |
+| **unverifiable** | The check couldn't finish. Read the reason and try again. |
+| **refuted** | Forged, tampered with, or not covered. Don't use it. |
 
 ## Learn more
 
-| Use | Understand | Project |
-|---|---|---|
-| 📘 [User guide](docs/GUIDE.md) | 🔍 [How it works](docs/GUIDE.md#how-it-works) | 🗺️ [Roadmap](docs/ROADMAP.md) |
-| ✍️ [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) | ✅ [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) | 📝 [Changelog](CHANGELOG.md) |
-| ⚙️ [GitHub Action](docs/GUIDE.md#show-it-on-github) | 📐 [Specification](docs/SPEC.md) | 🤝 [Contributing](CONTRIBUTING.md) |
+**Use:** [User guide](docs/GUIDE.md) · [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) · [GitHub Action](docs/GUIDE.md#show-it-on-github)<br>
+**Understand:** [How it works](docs/GUIDE.md#how-it-works) · [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) · [Specification](docs/SPEC.md)<br>
+**Project:** [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-Bug reports, spec reviews and second implementations are welcome. Security issues go to
-[SECURITY.md](SECURITY.md), never to public issues.
+Found a bug or a hole in the spec? Open an issue. Security problems go to [SECURITY.md](SECURITY.md), not to
+public issues.
 
 ## License
 
