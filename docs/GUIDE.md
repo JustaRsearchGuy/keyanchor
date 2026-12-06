@@ -1,6 +1,51 @@
 # User guide
 
-[Quick start](../README.md#start) · [Verify a download](../README.md#verify-a-download)
+[Quick start](../README.md#start) · [Install details](#install-details) · [Verify a download](../README.md#verify-a-download)
+
+## Install details
+
+| Platform | Status |
+|---|---|
+| macOS | ✅ supported and tested in CI; OpenSSH 10.6 from Homebrew: `brew install JustaRsearchGuy/tap/keyanchor openssh && brew unlink openssh` |
+| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution or Homebrew on Linux (some distributions still ship 10.5). [Built from source](../scripts/build-openssh.sh): put its folder first in `PATH` or set `KEYANCHOR_SSH_KEYGEN` |
+| Windows | ⏳ not yet: Microsoft's OpenSSH for Windows is still older than 10.6. Use WSL (Linux on Windows) meanwhile; native support and Windows Hello are on the [roadmap](ROADMAP.md) |
+
+Homebrew installs keyanchor, its short name `ka` and OpenSSH 10.6, the first release with final post-quantum
+keys; `brew unlink openssh` keeps it next to your system `ssh` instead of replacing it (or its Keychain
+options). Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run `bin/keyanchor`
+from a checkout. You also need Python ≥ 3.9, `git` and OpenSSH ≥ 10.6.
+
+The `mldsa44-ed25519` composite signature is an
+[IETF draft](https://datatracker.ietf.org/doc/draft-miller-sshm-mldsa44-ed25519-composite-sigs/) that OpenSSH
+enables by default since 10.6. Keys from its earlier experimental support (10.4–10.5) are rejected: OpenSSH
+10.6+ cannot verify them.
+
+**Tab completion** (comes with Homebrew). fish:
+
+```sh
+keyanchor completions fish | tee ~/.config/fish/completions/{keyanchor,ka}.fish >/dev/null
+```
+
+zsh (needs zsh's completion system: if `~/.zshrc` has no `compinit` line, add `autoload -Uz compinit && compinit` first):
+
+```sh
+echo 'eval "$(keyanchor completions zsh)"' >> ~/.zshrc
+```
+
+bash:
+
+```sh
+echo 'eval "$(keyanchor completions bash)"' >> ~/.bashrc
+```
+
+**Uninstall:** `brew uninstall keyanchor` (or `pipx uninstall keyanchor`). keyanchor never deletes your
+keys: your post-quantum key in `~/.ssh`, its backup in your password manager and the `.keyanchor/`
+proofs in your repositories stay. Delete them yourself only if you are sure; a published binding cannot
+be recalled from Bitcoin, so revoke the key first (`keyanchor` → *Revoke my key*) if you stop using it.
+
+**Waiting for Bitcoin:** run `keyanchor upgrade` (or the menu's *Check my status*) a few hours after
+stamping. On GitHub, the Action can do that for you and open a pull request
+([how](#fetch-the-bitcoin-proofs-automatically)).
 
 ## Use without the menu
 
