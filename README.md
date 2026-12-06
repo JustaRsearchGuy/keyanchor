@@ -4,8 +4,8 @@
 </h1>
 
 <p align="center">
-  <b>Link your current SSH key to a post-quantum successor, so people can verify which key you chose if your old key is ever compromised.</b><br>
-  Quantum computers will be able to forge today's SSH keys; a Bitcoin timestamp proves your choice came first.
+  <b>Link your SSH key to a post-quantum key — before anyone can fake it.</b><br>
+  A Bitcoin timestamp proves your new key came first.
 </p>
 
 <p align="center">
@@ -26,14 +26,19 @@
   <a href="https://github.com/JustaRsearchGuy/homebrew-tap"><img src="https://img.shields.io/badge/brew-JustaRsearchGuy%2Ftap%2Fkeyanchor-orange.svg" alt="Homebrew: brew install JustaRsearchGuy/tap/keyanchor"></a>
 </p>
 
-keyanchor makes your current SSH key (Ed25519, the one GitHub knows) sign a statement naming a hybrid
-post-quantum key (ML-DSA-44 + Ed25519), and timestamps that statement in Bitcoin through
-[OpenTimestamps](https://opentimestamps.org). When a quantum computer eventually derives your Ed25519
-private key, the forger can sign anything — except a statement that is *older* than yours. Verifiers trust
-the earliest anchored binding, and from then on only your post-quantum key.
+OpenSSH 10.6 (October 2026) added post-quantum keys, while GitHub and developer identities still run on
+classical SSH keys.
+
+Once quantum computers can break those old keys, a forger won't just sign code as you — they'll
+sign a fake "here's my new post-quantum key" announcement too, and nobody can tell which one is real.
+
+keyanchor fixes this while there's still time. Your old SSH key and a new post-quantum key both sign
+a short hand-over, and its hash is timestamped in Bitcoin through [OpenTimestamps](https://opentimestamps.org).
+A future forger can copy your old key, but they can't backdate a Bitcoin block — verifiers simply trust
+whichever hand-over came first.
 
 <p align="center">
-  <img src="docs/how-it-works.svg" alt="You anchor 'K hands over to P' in Bitcoin block 978,942. Later a forger who obtained K anchors 'K hands over to F' in a much later block. A verifier compares both valid proofs: the earlier block wins, so it trusts P and ignores F." width="900">
+  <img src="docs/how-it-works.svg" alt="Three steps: 1. Today you and your new post-quantum key sign a hand-over anchored in Bitcoin block 978,942. 2. Later a forger breaks your old key and anchors a fake hand-over in a much later block. 3. Anyone verifying compares both: the earliest block wins, trusting your post-quantum key and ignoring the forger's." width="880">
 </p>
 
 - **No Python package dependencies.** Standard library only (Python 3.9+; macOS's built-in `python3` is
@@ -62,7 +67,13 @@ brew install openssh && brew unlink openssh    # OpenSSH 10.6, next to the syste
 
 keyanchor needs **OpenSSH ≥ 10.6**, the first release with final post-quantum keys. macOS still ships
 10.5; the second line installs 10.6 without replacing your system `ssh` (and its Keychain options), and
-keyanchor finds it by itself. On Linux, use your distribution's OpenSSH once it reaches 10.6.
+keyanchor finds it by itself.
+
+| Platform | Status |
+|---|---|
+| macOS | ✅ supported and tested in CI; OpenSSH 10.6 from Homebrew as above |
+| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution, Homebrew on Linux, or [built from source](scripts/build-openssh.sh) (some distributions still ship 10.5) |
+| Windows | ⏳ not yet: Microsoft's OpenSSH for Windows is still older than 10.6. Use WSL (Linux on Windows) meanwhile; native support and Windows Hello are on the [roadmap](docs/ROADMAP.md) |
 
 Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run
 `bin/keyanchor` from a checkout. Python ≥ 3.9 and `git`, nothing else.

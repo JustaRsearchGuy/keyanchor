@@ -1,104 +1,142 @@
 #!/usr/bin/env python3
 """Writes docs/how-it-works.svg: python3 scripts/diagram-svg.py > docs/how-it-works.svg
 
-The diagram is data (PARTICIPANTS, STEPS below); layout and animation are computed, so moving or adding an
-element is a one-line change. The story plays step by step and loops; viewers that ask for reduced motion,
-and renderers that cannot animate, see the finished diagram."""
+Compact 3-card horizontal timeline (1 · TODAY -> 2 · LATER -> 3 · VERIFY).
+Pure CSS keyframes fade each step in and loop; reduced-motion and static viewers see all three cards."""
 from html import escape
 
 ANCHOR_BLOCK = "978,942"  # the maintainer's real binding
-FG, DIM, BG, BG2 = "#e2e8f0", "#7c8aa5", "#0b1426", "#101d36"
+
+BG, BG2, BORDER = "#0b1426", "#101d36", "#1e3a5f"
 CYAN, ORANGE, RED, GREEN = "#22d3ee", "#f7931a", "#f87171", "#4ade80"
-FILL = {CYAN: "#0e2a3d", ORANGE: "#2a1d0e", RED: "#2d1418", GREEN: "#0f2a1c", DIM: "#1a2338"}
+ARROW_COLOR = "#64748b"
 
-# name, colour; columns are spread evenly across the width
-PARTICIPANTS = [("You", CYAN), ("Bitcoin", ORANGE), ("Forger", RED), ("Verifier", GREEN)]
+WIDTH, HEIGHT = 880, 230
+CARD_W, CARD_H, CARD_Y = 248, 178, 26
+PAD, GAP = 28, 40
 
-# The story, top to bottom. ("msg", from, to, colour, label lines, dashed, bold) or ("note", over, colour, lines)
-STEPS = [
-    ("msg", "You", "Bitcoin", FG, ["2026: your key K + post-", "quantum key P both sign", '"K hands over to P"'], False, False),
-    ("note", "Bitcoin", ORANGE, [f"block {ANCHOR_BLOCK}", "cannot be backdated"]),
-    ("msg", "Forger", "Bitcoin", RED, ["Later: obtains old key K,", 'signs "K hands over to F"'], False, False),
-    ("note", "Bitcoin", DIM, ["a much later block"]),
-    ("msg", "Verifier", "Bitcoin", FG, ["compare both valid proofs"], False, False),
-    ("msg", "Bitcoin", "Verifier", GREEN, ["earlier block → trust P, ignore F"], True, True),
-]
+SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
+MONO = "Menlo, Consolas, 'DejaVu Sans Mono', monospace"
 
-WIDTH, MARGIN, BOX_W, BOX_H, LINE, CHAR = 900, 60, 120, 42, 18, 8.4
-STEP_S, HOLD_S = 1.2, 3.0  # seconds between steps; how long the finished story stays before it restarts
+STEP_S, HOLD_S = 1.4, 3.8
 
 
-def layout():
-    span = (WIDTH - 2 * MARGIN - BOX_W) / (len(PARTICIPANTS) - 1)
-    x = {name: MARGIN + BOX_W / 2 + i * span for i, (name, _) in enumerate(PARTICIPANTS)}
-    y, parts = 100.0, []
-    for step in STEPS:
-        if step[0] == "msg":
-            _, src, dst, colour, lines, dashed, bold = step
-            label_y = [y + i * LINE for i in range(len(lines))]
-            arrow_y = y + len(lines) * LINE - 6
-            parts.append(_message(x[src], x[dst], arrow_y, label_y, colour, lines, dashed, bold))
-            y = arrow_y + 24
-        else:
-            _, over, colour, lines = step
-            width = max(len(s) for s in lines) * CHAR + 40
-            height = 10 + len(lines) * 16
-            parts.append(_note(x[over], y - 4, width, height, colour, lines))
-            y += height + 26
-    return x, parts, y + 10
+def _card(x: int, fill: str, stroke: str, eyebrow: str, title: str, body: list[str], extra: str) -> str:
+    tx = x + 18
+    body_svg = "".join(
+        f'<text x="{tx}" y="{102 + i * 19}" fill="#cbd5e1" font-family="{SANS}" font-size="13">{escape(line)}</text>'
+        for i, line in enumerate(body)
+    )
+    return (
+        f'<rect x="{x}" y="{CARD_Y}" width="{CARD_W}" height="{CARD_H}" rx="10" fill="{fill}" stroke="{stroke}"/>'
+        f'<text x="{tx}" y="52" fill="{stroke}" font-family="{SANS}" font-size="11" font-weight="700" '
+        f'letter-spacing="1.2">{escape(eyebrow)}</text>'
+        f'<text x="{tx}" y="77" fill="#f1f5f9" font-family="{SANS}" font-size="15" font-weight="700">{escape(title)}</text>'
+        f'{body_svg}{extra}'
+    )
 
 
-def _message(x1, x2, arrow_y, label_y, colour, lines, dashed, bold):
-    end = x2 - 4 if x2 > x1 else x2 + 4
-    marker = "a" + colour[1:]  # one arrowhead per colour, defined in main()
-    dash = ' stroke-dasharray="6 4"' if dashed else ""
-    weight = ' font-weight="bold"' if bold else ""
-    text = "".join(f'<text x="{(x1 + x2) / 2:.0f}" y="{ly:.0f}" fill="{colour}"{weight}>{escape(s)}</text>'
-                   for ly, s in zip(label_y, lines))
-    return (f'{text}<line x1="{x1:.0f}" y1="{arrow_y:.0f}" x2="{end:.0f}" y2="{arrow_y:.0f}" stroke="{colour}" '
-            f'stroke-width="1.5"{dash} marker-end="url(#{marker})"/>')
+def _pill(x: int, fill: str, stroke: str, line1: str, line1_color: str, line2: str, line2_color: str) -> str:
+    px, py, pw, ph = x + 16, 146, 216, 40
+    cx = x + CARD_W // 2
+    return (
+        f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="8" fill="{fill}" stroke="{stroke}"/>'
+        f'<text x="{cx}" y="163" fill="{line1_color}" font-family="{MONO}" font-size="12" font-weight="700" '
+        f'text-anchor="middle">{escape(line1)}</text>'
+        f'<text x="{cx}" y="179" fill="{line2_color}" font-family="{SANS}" font-size="11" '
+        f'text-anchor="middle">{escape(line2)}</text>'
+    )
 
 
-def _note(cx, top, width, height, colour, lines):
-    text = "".join(f'<text x="{cx:.0f}" y="{top + 17 + i * 16:.0f}" fill="{colour}" font-size="{13 - min(i, 1)}">'
-                   f'{escape(s)}</text>' for i, s in enumerate(lines))
-    return (f'<rect x="{cx - width / 2:.0f}" y="{top:.0f}" width="{width:.0f}" height="{height}" rx="6" '
-            f'fill="{FILL.get(colour, FILL[DIM])}" stroke="{colour}"/>{text}')
+def _verdict_row(x: int, y: int, fill: str, stroke: str, opacity: str, text_color: str, text: str, bold: bool) -> str:
+    px, pw, ph = x + 16, 216, 28
+    weight = ' font-weight="700"' if bold else ""
+    return (
+        f'<rect x="{px}" y="{y}" width="{pw}" height="{ph}" rx="6" fill="{fill}" stroke="{stroke}" '
+        f'stroke-opacity="{opacity}"/>'
+        f'<text x="{x + 28}" y="{y + 18}" fill="{text_color}" font-family="{MONO}" font-size="12"{weight}>'
+        f'{escape(text)}</text>'
+    )
 
 
-def animation(count):
-    """Step i fades in at i*STEP_S, everything holds, then all fade out together and the loop restarts."""
-    cycle = count * STEP_S + HOLD_S + 1.0
+def _arrow(x1: int, x2: int) -> str:
+    y = CARD_Y + CARD_H // 2
+    return (
+        f'<line x1="{x1}" y1="{y}" x2="{x2}" y2="{y}" stroke="{ARROW_COLOR}" stroke-width="2" '
+        f'marker-end="url(#arrow)"/>'
+    )
+
+
+def animation(count: int) -> str:
+    cycle = count * STEP_S + HOLD_S + 1.0  # 3*1.4 + 3.8 + 1.0 = 9.0s
     rules = []
     for i in range(count):
         start = 100 * i * STEP_S / cycle
         shown = 100 * (i * STEP_S + 0.5) / cycle
         fade = 100 * (cycle - 0.8) / cycle
-        rules.append(f"@keyframes s{i}{{0%,{start:.1f}%{{opacity:0;transform:translateY(6px)}}"
-                     f"{shown:.1f}%,{fade:.1f}%{{opacity:1;transform:none}}100%{{opacity:0}}}}"
-                     f".s{i}{{animation:s{i} {cycle:.1f}s ease-out infinite}}")
+        rules.append(
+            f"@keyframes s{i}{{0%,{start:.1f}%{{opacity:0;transform:translateY(5px)}}"
+            f"{shown:.1f}%,{fade:.1f}%{{opacity:1;transform:none}}100%{{opacity:0}}}}"
+            f".s{i}{{animation:s{i} {cycle:.1f}s ease-out infinite}}"
+        )
     return "".join(rules) + "@media (prefers-reduced-motion:reduce){g[class^=s]{animation:none}}"
 
 
 def main() -> None:
-    x, parts, height = layout()
-    top, bottom = 72, height - 25
-    heads = "".join(
-        f'<line x1="{x[n]:.0f}" y1="{top}" x2="{x[n]:.0f}" y2="{bottom:.0f}" stroke="{c}" stroke-opacity=".35" stroke-width="1.5"/>'
-        f'<rect x="{x[n] - BOX_W / 2:.0f}" y="30" width="{BOX_W}" height="{BOX_H}" rx="8" fill="{FILL[c]}" stroke="{c}"/>'
-        f'<text x="{x[n]:.0f}" y="56" fill="{c}" font-weight="bold">{escape(n)}</text>'
-        for n, c in PARTICIPANTS)
-    colours = sorted({step[3] for step in STEPS if step[0] == "msg"})
-    markers = "".join(f'<marker id="a{c[1:]}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" '
-                      f'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{c}"/></marker>' for c in colours)
-    steps = "".join(f'<g class="s{i}">{p}</g>' for i, p in enumerate(parts))
-    print(f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height:.0f}" width="{WIDTH}" height="{height:.0f}" role="img" aria-label="How keyanchor works: your binding is anchored in Bitcoin first, a forger's later binding loses">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{BG2}"/><stop offset="1" stop-color="{BG}"/></linearGradient>
-{markers}</defs>
-<style>{animation(len(parts))}</style>
-<rect width="{WIDTH}" height="{height:.0f}" rx="14" fill="url(#bg)" stroke="#1e3a5f"/>
-<g font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" text-anchor="middle">{heads}{steps}</g>
-</svg>''')
+    xs = [PAD + i * (CARD_W + GAP) for i in range(3)]  # 28, 316, 604
+
+    card1 = _card(
+        xs[0],
+        fill="#0e2a3d",
+        stroke=CYAN,
+        eyebrow="1 · TODAY",
+        title="You sign the hand-over",
+        body=["Old SSH key + new PQ key", "both sign the link."],
+        extra=_pill(xs[0], "#2a1d0e", ORANGE, f"Bitcoin block {ANCHOR_BLOCK}", ORANGE, "cannot be backdated", "#fdba74"),
+    )
+
+    card2 = _arrow(282, 310) + _card(
+        xs[1],
+        fill="#2d1418",
+        stroke=RED,
+        eyebrow="2 · LATER",
+        title="Forger breaks old key",
+        body=["Signs a fake hand-over", "to their own key."],
+        extra=_pill(xs[1], "#1a2338", "#64748b", "Much later block", "#94a3b8", "valid sig, too late", "#94a3b8"),
+    )
+
+    rows = (
+        _verdict_row(xs[2], 122, "#0c3522", GREEN, "0.7", GREEN, "✔  Trust your PQ key", bold=True)
+        + _verdict_row(xs[2], 158, "#36171d", RED, "0.6", "#fca5a5", "✘  Ignore forger's key", bold=False)
+    )
+    card3 = _arrow(570, 598) + _card(
+        xs[2],
+        fill="#0f2a1c",
+        stroke=GREEN,
+        eyebrow="3 · VERIFY",
+        title="Earliest block wins",
+        body=["Anyone checks both proofs:"],
+        extra=rows,
+    )
+
+    groups = "".join(f'<g class="s{i}">{content}</g>' for i, content in enumerate((card1, card2, card3)))
+    aria = (
+        "How keyanchor works: 1. Today you and your post-quantum key sign a hand-over anchored in Bitcoin. "
+        "2. Later a forger breaks your old key and anchors a fake hand-over in a much later block. "
+        "3. Anyone verifying trusts the earliest block: your post-quantum key wins."
+    )
+    print(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" '
+        f'role="img" aria-label="{escape(aria)}">\n'
+        f'<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{BG2}"/><stop offset="1" stop-color="{BG}"/></linearGradient>'
+        f'<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" '
+        f'orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="{ARROW_COLOR}"/></marker></defs>\n'
+        f'<style>{animation(3)}</style>\n'
+        f'<rect width="{WIDTH}" height="{HEIGHT}" rx="14" fill="url(#bg)" stroke="{BORDER}"/>\n'
+        f'{groups}\n'
+        f'</svg>'
+    )
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ signing key.
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** |
 | 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | 📋 planned for 0.2.0 |
 | 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x |
+| 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile |
 
 **0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 16 (Finder right-click), 13
 (automatic proofs) and 14 (two explorers). Offline checking comes first because it lets an air-gapped machine

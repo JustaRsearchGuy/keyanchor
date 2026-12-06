@@ -10,7 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   result means; details moved to a new user guide (`docs/GUIDE.md`).
 - Docs: a verifier only sees the proofs it is given; a bundle can leave out an earlier binding or
   revocation, so compare the publisher's fingerprint with one you already trust (README, SPEC, SECURITY).
-- Clearer first-run text and diagram wording ("Later: obtains old key K" instead of "Q-Day").
+- README opens in plain English (now, the problem, the solution), with a new three-step diagram: today you
+  sign the hand-over, later a forger breaks the old key, anyone verifying trusts the earliest Bitcoin block.
+- Clearer first-run text in the guided setup.
 - GitHub Action: shorter description, so it can be listed in the GitHub Marketplace (limit 125 characters).
 - Homebrew: install by the full name `JustaRsearchGuy/tap/keyanchor`; the formula's wrapper is now
   executable before completions are generated (the first install failed).
