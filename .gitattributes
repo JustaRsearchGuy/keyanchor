@@ -1,0 +1,2 @@
+# Proof files are data, not code: keep them out of GitHub's language statistics.
+.keyanchor/** linguist-generated=true

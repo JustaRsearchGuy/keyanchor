@@ -31,4 +31,15 @@ unless you prefer otherwise.
 
 ## Supported versions
 
-Only the latest release is supported while keyanchor is pre-1.0.
+Security fixes go into the newest release only. Check yours with `keyanchor --version` and compare it with
+the [latest release](https://github.com/JustaRsearchGuy/keyanchor/releases/latest). To update:
+
+```sh
+brew upgrade keyanchor
+```
+
+or, if you installed it with pipx:
+
+```sh
+pipx upgrade keyanchor
+```
