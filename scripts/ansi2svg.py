@@ -39,14 +39,26 @@ def background_at(y: float) -> str:
     return "#%02x%02x%02x" % tuple(round(a + (b - a) * t) for a, b in zip(TOP, BOTTOM))
 
 
-def spans(line: str) -> str:
-    parts, color, bold, dim, pos = [], FG, False, False, 0
+BLOCKS = {"█": (0, 1), "▀": (0, .5), "▄": (.5, .5)}  # (top, height) as parts of the cell
+
+
+def spans(line: str, row_top: float) -> tuple:
+    """Coloured tspans for the line; block characters (the logo) become exact rects, since a font's glyphs leave
+    gaps between rows at this line height."""
+    parts, cells, color, bold, dim, pos, col = [], [], FG, False, False, 0, 0
     for m in list(SGR.finditer(line)) + [None]:
         chunk = line[pos:m.start() if m else len(line)]
         if chunk:
             fill = DIM if dim and color == FG else color
             weight = ' font-weight="bold"' if bold else ""
-            parts.append(f'<tspan fill="{fill}"{weight}>{html.escape(chunk)}</tspan>')
+            for k, ch in enumerate(chunk):
+                if ch in BLOCKS:
+                    off, part = BLOCKS[ch]
+                    cells.append(f'<rect x="{pad + (col + k) * cw:.1f}" y="{row_top + off * lh:.1f}" width="{cw + .2:.1f}" '
+                                 f'height="{part * lh + .2:.1f}" fill="{fill}"/>')
+            text = "".join(" " if ch in BLOCKS else ch for ch in chunk)
+            parts.append(f'<tspan fill="{fill}"{weight}>{html.escape(text)}</tspan>')
+            col += len(chunk)
         if not m:
             break
         pos = m.end()
@@ -63,7 +75,7 @@ def spans(line: str) -> str:
                 dim = True
             elif code in PALETTE:
                 color = PALETTE[code]
-    return "".join(parts)
+    return "".join(cells), "".join(parts)
 
 
 # Replay schedule: a command line types for TYPE_S; output lines follow LINE_S apart.
@@ -86,7 +98,8 @@ fade = pct(cycle - FADE_S)
 for i, line in enumerate(lines):
     y = top + i * lh + 15
     start, is_command = starts[i]
-    text = f'<text x="{pad}" y="{y}" xml:space="preserve">{spans(line)}</text>'
+    blocks, inner = spans(line, top + i * lh)
+    text = f'{blocks}<text x="{pad}" y="{y}" xml:space="preserve">{inner}</text>'
     if not animate:
         body.append(text)
         continue

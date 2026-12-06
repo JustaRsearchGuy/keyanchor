@@ -15,6 +15,7 @@ cp app.tar.gz evil.tar.gz && echo backdoor >> evil.tar.gz
 
 cat > session.sh <<EOF
 K="$ROOT/bin/keyanchor"
+stty cols 100 rows 60 2>/dev/null || true  # a real width, so progress lines are written and erased whole
 p() { printf '\033[2m\$\033[0m \033[1m%s\033[0m\n' "\$*"; }
 p keyanchor init --classical id_ed25519 --pq id_mldsa44
 "\$K" init --classical id_ed25519 --pq id_mldsa44; echo

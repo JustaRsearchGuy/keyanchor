@@ -430,7 +430,10 @@ class AnchorResult:
 def check_anchor(ts: Timestamp, lookup: Optional[BlockLookup], header: Optional[HeaderSource] = None) -> AnchorResult:
     """Earliest Bitcoin block proven for the digest. lookup=None means offline; then stored headers
     (header(height) -> 80 bytes or None) can still prove it by proof-of-work."""
-    bitcoin = [(msg, a.height()) for msg, a in ts.all_attestations() if a.tag == TAG_BITCOIN]
+    try:
+        bitcoin = [(msg, a.height()) for msg, a in ts.all_attestations() if a.tag == TAG_BITCOIN]
+    except OtsError as exc:  # a garbled block number is a broken proof, not a failed check
+        return AnchorResult("refuted", detail=f"proof unreadable: {exc}")
     pending = [a for _, a in ts.all_attestations() if a.tag == TAG_PENDING]
     if not bitcoin:
         if pending:

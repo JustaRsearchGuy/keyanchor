@@ -37,13 +37,14 @@ class Builder:
         self.tmp = tmp
         self.keys = {name: self._keygen(name, kind) for name, kind in
                      (("c1", "ed25519"), ("c2", "ed25519"), ("p1", "mldsa44-ed25519"), ("p2", "mldsa44-ed25519"),
-                      ("p3", "mldsa44-ed25519"))}
+                      ("p3", "mldsa44-ed25519"), ("e256", "ecdsa -b 256"), ("e384", "ecdsa -b 384"),
+                      ("e521", "ecdsa -b 521"), ("rsa", "rsa -b 3072"))}
         self.files = {}  # address -> {suffix: bytes}
         self.chain = {}  # height -> merkle root hex (internal byte order)
 
     def _keygen(self, name: str, kind: str) -> str:
         path = os.path.join(self.tmp, name)
-        subprocess.run([ssh_keygen(), "-q", "-t", kind, "-N", "", "-C", name, "-f", path], check=True)
+        subprocess.run([ssh_keygen(), "-q", "-t", *kind.split(), "-N", "", "-C", name, "-f", path], check=True)
         with open(path + ".pub") as fh:
             public = " ".join(fh.read().split()[:2])
         if kind.startswith("mldsa") and not public.startswith("ssh-mldsa44-ed25519 "):
@@ -265,6 +266,24 @@ def chain_cases(b: Builder) -> None:
                b.bundle([bind1]).replace(b"keyanchor-bundle/v1", b"keyanchor-bundle/v9"), {"bundle": "rejected"},
                chain=chain)
 
+    others = []
+    for i, name in enumerate(("e256", "e384", "e521", "rsa")):
+        address = b.statement({"type": "binding", "classical_key": b.pub(name), "pq_key": p1},
+                              {"classical": name, "pq": "p1"})
+        b.anchor(address, 900600 + i)
+        others.append(address)
+    write_case("20-classical-key-types", "Bindings from ECDSA P-256, P-384, P-521 and RSA (rsa-sha2-512) classical "
+               "keys, each its own chain.", b.bundle(others), {"overall": V, "countersigns": {}, "subjects": []},
+               chain=dict(b.chain))
+
+    garbled = b.statement({"type": "binding", "classical_key": c2, "pq_key": p1}, {"classical": "c2", "pq": "p1"})
+    ts = ots.Timestamp(bytes.fromhex(garbled))
+    ts.attestations.append(ots.Attestation(ots.TAG_BITCOIN, b"\x80"))  # block number cut off after one byte
+    b.files[garbled][".ots"] = ots.write_detached(ts)
+    write_case("21-garbled-block-number", "The Bitcoin attestation's block number is truncated: the proof is "
+               "unreadable, so the binding is refuted (never a crash or a usage error).", b.bundle([garbled]),
+               {"overall": R, "countersigns": {}, "subjects": []}, chain=dict(b.chain))
+
 
 def offline_cases() -> None:
     real = Store(os.path.join(ROOT, ".keyanchor"))
@@ -276,7 +295,7 @@ def offline_cases() -> None:
     trees = [{"kind": "git-tree", "tree_sha256": item["tree_sha256"]}
              for a in countersigns for item in statements[a]["items"] if item["kind"] == "git-tree"]
     missing = {"kind": "git-tree", "tree_sha256": "00" * 32}
-    write_case("20-offline-real-proofs", "This repository's real binding (block 978,942) and release "
+    write_case("22-offline-real-proofs", "This repository's real binding (block 978,942) and release "
                "countersignatures, with their stored Bitcoin headers, checked offline by proof-of-work.",
                bundle, {"overall": V, "countersigns": {a: V for a in countersigns}, "subjects": [V] * len(trees) + [R]},
                mode="offline", subjects=trees + [missing])
@@ -287,13 +306,13 @@ def offline_cases() -> None:
     header = sorted(n for n in doc["files"] if n.endswith(".hdr"))[0]
     raw = base64.b64decode(doc["files"][header])
     tampered = dict(doc, files=dict(doc["files"], **{header: base64.b64encode(flip(raw, 0)).decode()}))
-    write_case("21-offline-header-tampered", f"One byte of the stored header {header} (the binding's block) is "
+    write_case("23-offline-header-tampered", f"One byte of the stored header {header} (the binding's block) is "
                "changed, so its proof-of-work fails: offline this is unverifiable, never refuted.",
                json.dumps(tampered, indent=1, sort_keys=True).encode() + b"\n", undecided, mode="offline",
                subjects=trees)
 
     no_headers = make_bundle(real, with_headers=False)
-    write_case("22-offline-no-headers", "The same proofs without block headers: offline nothing can be checked.",
+    write_case("24-offline-no-headers", "The same proofs without block headers: offline nothing can be checked.",
                no_headers, undecided, mode="offline", subjects=trees)
 
 
