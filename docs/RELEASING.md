@@ -42,3 +42,13 @@ Replace every `vX.Y.Z` below with the new version (for example `v0.1.2`) before 
 6. GitHub Marketplace: on the release page, *Edit* → *Publish this Action to the GitHub Marketplace*,
    categories Security and Continuous integration. The Marketplace reads `action.yml` from the tag, so its
    `description` must already be under 125 characters when you tag.
+
+## Website
+
+The one-page site lives in `site/` (`src/` by hand; `build.py` adds the version, GitHub stars from 50 on,
+and the binding fingerprint). Preview with `python3 site/build.py && python3 -m http.server -d site/dist`.
+
+Once, in Cloudflare → Workers & Pages → Create → Pages → connect `JustaRsearchGuy/keyanchor`:
+build command `python3 site/build.py`, output directory `site/dist`, production branch `main`. Free plan;
+enable nothing else. It deploys to `<project>.pages.dev`; add the custom domain once it is bought.
+Pushes to `main` rebuild it; after a release, *Retry deployment* refreshes the stars and version.
