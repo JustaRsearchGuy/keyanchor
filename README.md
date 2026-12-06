@@ -48,16 +48,16 @@ whichever hand-over came first.
 - **No accounts, no server, no fees.** Public OpenTimestamps calendars pay the Bitcoin fee for everyone.
 
 > [!IMPORTANT]
-> **Alpha (0.1).** The format may still change before 1.0; any change bumps `schema`. The
+> **Alpha (0.2).** The format may still change before 1.0; any change bumps `schema`. The
 > `mldsa44-ed25519` composite signature is an [IETF draft](https://datatracker.ietf.org/doc/draft-miller-sshm-mldsa44-ed25519-composite-sigs/)
 > that OpenSSH enables by default since 10.6. Keys from its earlier experimental support (10.4–10.5) are
 > rejected: OpenSSH 10.6+ cannot verify them.
 
 > [!NOTE]
 > **Nothing about you leaves your machine** except a blinded 32-byte hash sent to the timestamp
-> calendars, reads of public Bitcoin block data (`verify`, `upgrade`), a lookup of your public GitHub
-> keys (only with `--github` or `--live-github`), and, only if you choose the 1Password backup, your
-> encrypted key file sent to your own vault. No telemetry, no account, no keyanchor server.
+> calendars, reads of public Bitcoin block data from two block explorers (`verify`, `upgrade`), a lookup
+> of your public SSH keys on GitHub or your `--forge` host (only with `--github`, `--forge` or
+> `--live-github`), and, only with `backup --1password`, your encrypted key file sent to your own vault. No telemetry, no account, no keyanchor server.
 
 ## Install
 
@@ -140,7 +140,7 @@ keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz
 ```
 
 Require ✔ on the *Checked* line for your file. Then compare the *GitHub key* `SHA256:` fingerprint in the
-Identity section with the one you trust. If the result lists more than one Identity, keyanchor 0.1 cannot
+Identity section with the one you trust. If the result lists more than one Identity, keyanchor cannot
 show which one vouched for the file: do not rely on it. A bundle can leave out older proofs, so keep
 proofs you trusted before and compare.
 To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in the checkout.
