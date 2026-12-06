@@ -4,30 +4,33 @@ One rule guides every item: **Bitcoin decides who was first.** Anything else may
 replace it, because only Bitcoin's history cannot be rewritten by whoever runs a server or holds a
 signing key.
 
-| # | Step | Status |
-|:-:|---|:-:|
-| 1 | Bind a classical SSH key to a post-quantum key, anchored in Bitcoin | ✅ |
-| 2 | Countersign git trees and release files with SHA-256, never SHA-1 | ✅ |
-| 3 | Rotation and revocation of post-quantum keys | ✅ |
-| 4 | Readable `verify`, ✅/❌ GitHub Action with a job summary | ✅ |
-| 4b | Release bundles: verify a download without the repository | ✅ |
-| 4c | Guided setup and menu (`keyanchor` / `ka`), shell completions | ✅ |
-| 5 | First real-world anchors and a 0.1.0 release | ✅ binding in block 978,942, v0.1.0 countersigned in block 978,999 |
-| 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/keyanchor` | ✅ shipped with 0.1.0 |
-| 7 | An independent second implementation that passes the same verdicts | ⏳ |
-| 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ |
-| 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand |
-| 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release |
-| 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | 📋 planned for 0.2.0 |
-| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) on top of the same CLI | 💡 after 0.2.0, on demand |
-| 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
-| 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
-| 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** |
-| 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | 📋 planned for 0.2.0 |
-| 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x |
-| 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile |
-| 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | 📋 planned for 0.2.0 |
-| 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | 📋 planned for 0.2.x |
+| # | Step | Status | Issue |
+|:-:|---|:-:|:-:|
+| 1 | Bind a classical SSH key to a post-quantum key, anchored in Bitcoin | ✅ |  |
+| 2 | Countersign git trees and release files with SHA-256, never SHA-1 | ✅ |  |
+| 3 | Rotation and revocation of post-quantum keys | ✅ |  |
+| 4 | Readable `verify`, ✅/❌ GitHub Action with a job summary | ✅ |  |
+| 4b | Release bundles: verify a download without the repository | ✅ |  |
+| 4c | Guided setup and menu (`keyanchor` / `ka`), shell completions | ✅ |  |
+| 5 | First real-world anchors and a 0.1.0 release | ✅ binding in block 978,942, v0.1.0 countersigned in block 978,999 |  |
+| 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/keyanchor` | ✅ shipped with 0.1.0 |  |
+| 7 | An independent second implementation that passes the same verdicts | ⏳ | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
+| 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
+| 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
+| 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
+| 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | 📋 planned for 0.2.0 | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
+| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) on top of the same CLI | 💡 after 0.2.0, on demand | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
+| 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 | [#4](https://github.com/JustaRsearchGuy/keyanchor/issues/4) |
+| 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 | [#5](https://github.com/JustaRsearchGuy/keyanchor/issues/5) |
+| 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 **0.2.0 headline** | [#1](https://github.com/JustaRsearchGuy/keyanchor/issues/1) |
+| 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | 📋 planned for 0.2.0 | [#3](https://github.com/JustaRsearchGuy/keyanchor/issues/3) |
+| 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x | [#7](https://github.com/JustaRsearchGuy/keyanchor/issues/7) |
+| 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile | [#10](https://github.com/JustaRsearchGuy/keyanchor/issues/10) |
+| 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | 📋 planned for 0.2.0 | [#6](https://github.com/JustaRsearchGuy/keyanchor/issues/6) |
+| 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | 📋 planned for 0.2.x | [#8](https://github.com/JustaRsearchGuy/keyanchor/issues/8) |
+
+Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
+people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
 
 **0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 16 (Finder right-click), 13
 (automatic proofs), 14 (two explorers) and 19 (whole history). Offline checking comes first because it lets an
