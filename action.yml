@@ -1,5 +1,5 @@
 name: keyanchor verify
-description: Verify a repository's keyanchor store (post-quantum key chain anchored in Bitcoin) and show the result as a check and job summary.
+description: "Verify keyanchor proofs: a post-quantum SSH key chain anchored in Bitcoin, shown as a check and job summary."
 author: JustaRsearchGuy
 branding:
   icon: anchor
