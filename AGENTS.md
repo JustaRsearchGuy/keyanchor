@@ -22,7 +22,8 @@ field validation · `verify.py` chain resolution and content checks · `keys.py`
 1Password, ~/.ssh) and matches them to GitHub · `render.py` what people see (terminal,
 Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh` (`mode: upgrade`: `scripts/action-upgrade.sh`): the GitHub Action;
 `scripts/build-openssh.sh`: pinned post-quantum `ssh-keygen` for CI; `scripts/demo.sh` + `scripts/ansi2svg.py`
-regenerate the user-guide screenshot `docs/demo.svg` from a real run. Runner from a checkout: `bin/keyanchor`.
+regenerate the user-guide screenshot `docs/demo.svg` from a real run; `scripts/showcase.sh` records the README's
+animated `docs/showcase.svg` (verify this repo's real v0.2.0, then a tampered mirror). Runner from a checkout: `bin/keyanchor`.
 README art: `scripts/banner-svg.py`, `scripts/fingerprint-svg.py`, `scripts/diagram-svg.py` each print one
 `docs/*.svg` (pure CSS animation, still under reduced motion).
 

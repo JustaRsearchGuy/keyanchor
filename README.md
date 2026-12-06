@@ -40,7 +40,7 @@ wallet, no coins. Keep a backup of the new private key and its passphrase; only 
 `.keyanchor/`, belongs in Git.
 
 <p align="center">
-  <img src="docs/demo.svg" alt="Terminal: keyanchor init and countersign sign and timestamp; verify shows the genuine app.tar.gz waiting for Bitcoin and the tampered evil.tar.gz refuted" width="716">
+  <img src="docs/showcase.svg" alt="Terminal: keyanchor verify --ref v0.2.0 passes for the real release (quantum-safe, proven since Bitcoin block 978,942); a mirror copy of v0.2.0 with one added line in scripts/brew-formula.sh is refuted" width="720">
 </p>
 
 ## Why
@@ -83,21 +83,23 @@ show which one vouched for the file: do not rely on it. A bundle can leave out o
 proofs you trusted before and compare.
 To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in the checkout.
 
-| Result | What to do |
-|---|---|
-| Verified | The supplied proofs passed. Check the publisher’s fingerprint. |
-| Pending | The Bitcoin proof is still pending. The publisher can run `keyanchor upgrade` later and share the updated bundle. |
-| Unverifiable | keyanchor could not finish the check. Read the reason and retry when it is resolved. |
-| Refuted | The evidence failed a check or does not cover this file. Do not accept the download as verified. |
+| | Result | Meaning | What you do |
+|:-:|---|---|---|
+| ✅ | **Verified** | Every proof passed | Compare the publisher's fingerprint, then use the file |
+| ⏳ | **Pending** | Bitcoin has not confirmed it yet | Ask the publisher for an updated bundle in a few hours (`keyanchor upgrade`) |
+| ⚠️ | **Unverifiable** | The check could not finish | Read the reason; retry, or check online |
+| ⛔ | **Refuted** | Forged, tampered, or not covered | Do not use the download |
 
 ## Learn more
 
-**Use:** [User guide](docs/GUIDE.md) · [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) · [GitHub Action](docs/GUIDE.md#show-it-on-github)
-· **Understand:** [How it works](docs/GUIDE.md#how-it-works) · [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) · [Spec](docs/SPEC.md)
-· **Project:** [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+| Use | Understand | Project |
+|---|---|---|
+| 📘 [User guide](docs/GUIDE.md) | 🔍 [How it works](docs/GUIDE.md#how-it-works) | 🗺️ [Roadmap](docs/ROADMAP.md) |
+| ✍️ [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) | ✅ [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) | 📝 [Changelog](CHANGELOG.md) |
+| ⚙️ [GitHub Action](docs/GUIDE.md#show-it-on-github) | 📐 [Specification](docs/SPEC.md) | 🤝 [Contributing](CONTRIBUTING.md) |
 
-Bug reports, spec reviews and second implementations are very welcome. Security issues:
-[SECURITY.md](SECURITY.md), please not as public issues.
+Bug reports, spec reviews and second implementations are welcome. Security issues go to
+[SECURITY.md](SECURITY.md), never to public issues.
 
 ## License
 
