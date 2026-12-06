@@ -18,10 +18,10 @@ PARTICIPANTS = [("You", CYAN), ("Bitcoin", ORANGE), ("Forger", RED), ("Verifier"
 STEPS = [
     ("msg", "You", "Bitcoin", FG, ["2026: your key K + post-", "quantum key P both sign", '"K hands over to P"'], False, False),
     ("note", "Bitcoin", ORANGE, [f"block {ANCHOR_BLOCK}", "cannot be backdated"]),
-    ("msg", "Forger", "Bitcoin", RED, ["Q-Day: derives K,", 'signs "K hands over to F"'], False, False),
+    ("msg", "Forger", "Bitcoin", RED, ["Later: obtains old key K,", 'signs "K hands over to F"'], False, False),
     ("note", "Bitcoin", DIM, ["a much later block"]),
-    ("msg", "Verifier", "Bitcoin", FG, ["which binding of K is earliest?"], False, False),
-    ("msg", "Bitcoin", "Verifier", GREEN, ["yours → trust P, ignore F"], True, True),
+    ("msg", "Verifier", "Bitcoin", FG, ["compare both valid proofs"], False, False),
+    ("msg", "Bitcoin", "Verifier", GREEN, ["earlier block → trust P, ignore F"], True, True),
 ]
 
 WIDTH, MARGIN, BOX_W, BOX_H, LINE, CHAR = 900, 60, 120, 42, 18, 8.4

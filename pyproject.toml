@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "keyanchor"
 dynamic = ["version"]
-description = "Bind your SSH identity key to a post-quantum key and anchor the binding in Bitcoin, before quantum computers can forge it."
+description = "Link an SSH key to its post-quantum successor and verify release files against a Bitcoin-timestamped proof."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]

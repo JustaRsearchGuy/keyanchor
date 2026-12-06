@@ -467,7 +467,7 @@ def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
 
 OVERVIEW = """\
 Bind your SSH identity key to a post-quantum key and anchor the binding in Bitcoin,
-so it still proves who you are after quantum computers can forge today's keys.
+so verifiers can compare successor keys if the original SSH key is later compromised.
 """
 FLOW = """\
 typical flow:

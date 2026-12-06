@@ -7,7 +7,7 @@ Thanks for helping. The most valuable contributions right now, in order:
 3. **Second implementations** (Go, Rust, JS) that reach the same verdicts — the spec is the contract.
 4. Fixes and documentation.
 
-Open an issue before large changes so we can agree on the approach.
+Report security findings privately using [the security policy](SECURITY.md). Open an issue before large changes so we can agree on the approach.
 
 ## Ground rules
 

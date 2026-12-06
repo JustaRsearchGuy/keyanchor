@@ -22,6 +22,7 @@ signing key.
 | 12 | keyanchor for Mac: a small app to see, back up, replace and revoke your keys | 💡 on demand |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
+| 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | 📋 planned for 0.2.0 |
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
@@ -97,6 +98,21 @@ and when a proof is complete open a pull request with the updated `.keyanchor/` 
 lying explorer could mislead it. It will ask two independent ones (for example blockstream.info and
 mempool.space) and count an anchor only when both return the same Merkle root. Pointing `--explorer` at
 your own Bitcoin node stays the strongest option.
+
+## 15. Offline Bitcoin check
+
+`verify --offline` checks signatures, keys and files, but reports the Bitcoin part as "not checked". With
+the 80-byte header of each anchoring block stored next to the proof (in `.keyanchor/` and in release
+bundles), it can check the Bitcoin part without internet as well:
+
+- the proof leads to the header's Merkle root, exactly as online;
+- the header carries real proof-of-work: its hash is below the target it declares;
+- that target matches Bitcoin's actual difficulty at that height, from a small table of difficulty
+  checkpoints shipped with keyanchor (one entry per two-week adjustment period, a few kilobytes).
+
+Faking that means mining a real Bitcoin block at full difficulty for every forged anchor. It is reported
+as "proof-of-work checked offline", a notch below an online check, which also confirms the block is part
+of the chain everyone follows.
 
 ## Not planned
 

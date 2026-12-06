@@ -26,6 +26,8 @@ unless you prefer otherwise.
 - Breaking ML-DSA, Ed25519, SHA-256 or Bitcoin itself, or bugs in OpenSSH — report those upstream.
 - A compromised machine at signing time, a lying `--explorer` you chose (documented trust), and
   denial of service by public calendars.
+- Incomplete proof sets: a verifier can evaluate only the bindings and revocations it receives. Compare
+  the signer fingerprint and previously trusted proofs when accepting a release from a new source.
 
 ## Supported versions
 

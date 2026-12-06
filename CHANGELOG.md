@@ -6,6 +6,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## Unreleased
 
+- Docs: the README leads with setup and a new *Verify a download* section with a table of what each
+  result means; details moved to a new user guide (`docs/GUIDE.md`).
+- Docs: a verifier only sees the proofs it is given; a bundle can leave out an earlier binding or
+  revocation, so compare the publisher's fingerprint with one you already trust (README, SPEC, SECURITY).
+- Clearer first-run text and diagram wording ("Later: obtains old key K" instead of "Q-Day").
+
 ## 0.1.0
 
 First public release.

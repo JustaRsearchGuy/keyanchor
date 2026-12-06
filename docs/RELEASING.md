@@ -1,7 +1,6 @@
 # Releasing keyanchor
 
-Every release is signed twice: PyPI attests that GitHub Actions built it from this repository, and
-keyanchor itself countersigns it with the maintainer's post-quantum key, anchored in Bitcoin.
+The keyanchor countersignature below covers the tagged Git tree. PyPI build provenance identifies the publishing workflow. To cover a downloadable artifact with keyanchor, pass that exact file to countersign using `--file`.
 
 ## Once
 
@@ -24,11 +23,12 @@ keyanchor itself countersigns it with the maintainer's post-quantum key, anchore
    git tag -s vX.Y.Z -m "keyanchor X.Y.Z" && git push origin vX.Y.Z
    keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref vX.Y.Z
    keyanchor upgrade          # a few hours later, until nothing is pending
-   git commit -m "keyanchor: countersign vX.Y.Z" .keyanchor && git push
+   git add .keyanchor && git commit --only .keyanchor -m "keyanchor: countersign vX.Y.Z" && git push
    ```
-3. Publish the GitHub release for the tag and attach the proof: `keyanchor bundle` →
-   `gh release create vX.Y.Z keyanchor-bundle.json --notes-from-tag`. Publishing starts
-   `release.yml`; approve the `pypi` environment when GitHub asks.
+3. Run `keyanchor bundle` and check the bundle before publishing:
+   `keyanchor verify --bundle keyanchor-bundle.json --ref vX.Y.Z`. Require exit code 0.
+   Then run `gh release create vX.Y.Z keyanchor-bundle.json --notes-from-tag`.
+   Publishing starts `release.yml`. Approve the `pypi` environment when GitHub asks.
 4. Homebrew: `bash scripts/brew-formula.sh vX.Y.Z > ../homebrew-tap/Formula/keyanchor.rb`, commit and
    push the tap, then check `brew install JustaRsearchGuy/tap/keyanchor` and `ka --version`.
 5. Check: `pipx install keyanchor` works and the PyPI release page shows *Provenance* for each file.

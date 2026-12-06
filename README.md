@@ -11,8 +11,9 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#start">Start</a> ·
-  <a href="#show-it-on-github">GitHub Action</a> ·
-  <a href="#how-it-works">How it works</a> ·
+  <a href="#verify-a-download">Verify a download</a> ·
+  <a href="docs/GUIDE.md">User guide</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="docs/SPEC.md">Spec</a> ·
   <a href="SECURITY.md">Security</a>
 </p>
@@ -32,7 +33,7 @@ private key, the forger can sign anything — except a statement that is *older*
 the earliest anchored binding, and from then on only your post-quantum key.
 
 <p align="center">
-  <img src="docs/how-it-works.svg" alt="You anchor 'K hands over to P' in Bitcoin block 978,942. Years later a forger who derived K anchors 'K hands over to F' in a much later block. A verifier asks which binding of K is earliest: yours, so it trusts P and ignores F." width="900">
+  <img src="docs/how-it-works.svg" alt="You anchor 'K hands over to P' in Bitcoin block 978,942. Later a forger who obtained K anchors 'K hands over to F' in a much later block. A verifier compares both valid proofs: the earlier block wins, so it trusts P and ignores F." width="900">
 </p>
 
 - **No Python package dependencies.** Standard library only (Python 3.9+; macOS's built-in `python3` is
@@ -89,203 +90,37 @@ The first time, it walks you through everything: your GitHub username, a new pos
 backup, the Bitcoin timestamp. Afterwards the same command opens a menu: check your status, sign a
 release, make a release bundle, back up, replace or revoke your key. Arrow keys or numbers; `q` quits.
 
-## Use without the menu
+Keep a recoverable backup of the new private key and its passphrase; the menu offers one. Only the public
+proof folder, `.keyanchor/`, belongs in Git. When the status says **pending**, come back in a few hours
+and choose *Check my status* (or run `keyanchor upgrade`) to collect the Bitcoin proof. No wallet, no coins.
 
-Every step is also a plain command, for scripts and CI. In the repository you publish:
+## Verify a download
 
-```sh
-# 1. Once: bind your current key to a new post-quantum key (prompts for the new key's passphrase).
-#    keyanchor finds the key GitHub knows as you: in your ssh-agent, 1Password or ~/.ssh.
-keyanchor init --github <you> --gen-pq ~/.ssh/id_mldsa44_ed25519
-git add .keyanchor && git commit -S -m "keyanchor: bind post-quantum key"
-
-# 2. A few hours later: fetch the Bitcoin proof. Rerun until nothing is pending.
-keyanchor upgrade && git commit -am "keyanchor: bitcoin proofs"
-
-# 3. Every release: vouch for the exact content with your post-quantum key.
-keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz
-```
-
-Anyone, any time later:
-
-```sh
-keyanchor verify                                    # the whole chain
-keyanchor verify --ref v1.0 --file app.tar.gz       # is this exact content vouched for?
-```
-
-<p align="center">
-  <img src="docs/demo.svg" alt="Terminal: keyanchor init and countersign sign and timestamp; verify shows the genuine app.tar.gz waiting for Bitcoin and the tampered evil.tar.gz refuted" width="760">
-</p>
-
-<sub>A real run, minutes after stamping: the genuine file waits for Bitcoin (◷), the tampered copy is refuted (✘).
-A few hours later `keyanchor upgrade` turns ◷ into ✔. Regenerate with `bash scripts/demo.sh`.</sub>
-
-Keys appear as the same `SHA256:` fingerprints that `ssh-keygen -l` and GitHub's key settings show, so
-you can compare them by eye. Colours appear in a terminal; `NO_COLOR` turns them off. `--format json`
-gives scripts the same rows; `--details` adds the per-statement technical report.
-
-| Exit | Meaning |
-|---|---|
-| `0` | verified |
-| `1` | refuted — a signature, proof or rule failed, or nothing covers the content you asked about |
-| `2` | unverifiable — offline, explorer unreachable, or an undecidable tie |
-| `3` | pending — waiting for Bitcoin; run `keyanchor upgrade` |
-
-Rotating or retiring keys: `keyanchor rotate --old-pq A --new-pq B` hands authority to a new post-quantum
-key (both sign). `keyanchor revoke --pq A` ends A's authority from the revocation's anchor block.
-`keyanchor stamp` retries statements that never reached a calendar. `--dir` points at a store elsewhere.
-
-**Back up your post-quantum key.** Rotation and revocation need it to sign; a lost key cannot hand over
-authority, and after Q-Day your classical key no longer can either.
-
-**Always run `upgrade`.** A fresh proof is only a calendar's promise. Until `upgrade` stores the Bitcoin
-path, the proof dies if the calendars do.
-
-## Use with your password manager
-
-keyanchor signs through whichever SSH agent holds your key. It checks password-manager agents first,
-because they ask you to approve every signature, then the `IdentityAgent` your `~/.ssh/config` sets for
-`github.com`, then `SSH_AUTH_SOCK`, then key files in `~/.ssh`. How you approve is up to your manager:
-Touch ID, Apple Watch, or typing your master password all work the same.
-
-| Where your GitHub key lives | Recognised automatically |
-|---|---|
-| 1Password (Settings → Developer → *Use the SSH agent*) | ✅ |
-| Bitwarden, Strongbox, Proton Pass (turn on their SSH agent) | ✅ |
-| Secretive (Secure Enclave keys) | ✅ |
-| KeePassXC and any other agent | ✅ via `SSH_AUTH_SOCK` or `IdentityAgent` |
-| YubiKey or other FIDO2 key (`ssh-keygen -t ed25519-sk`, add it on GitHub) | ✅ keyanchor asks you to touch it |
-
-1. Import your existing GitHub key into the manager (1Password: *New Item → SSH Key → Add Private Key →
-   Import a Key File*; in file dialogs Cmd+Shift+. shows `~/.ssh`), or create a new key there and add it
-   on GitHub as both an *Authentication* and a *Signing* key.
-2. Run `keyanchor init --github <you> …`. It reports `found your GitHub key … in <manager>` and the
-   manager asks you to approve. If the key only signs without asking, keyanchor says so.
-
-Back up the post-quantum key with `keyanchor backup`: it saves the file to 1Password when its CLI (`op`) is
-installed, and otherwise walks you through saving it by hand in any password manager. Store the
-passphrase in the same item.
-
-> [!NOTE]
-> 1Password's SSH agent cannot hold post-quantum keys yet ([feature request](https://www.1password.community/developers-69/feature-request-post-quantum-ssh-key-support-ml-dsa-26388)),
-> and as far as we know no other agent or YubiKey can either. Keep `~/.ssh/id_mldsa44_ed25519` as a
-> passphrase-protected file and back it up as above.
-
-Want an approval prompt for the post-quantum key too? Load it into an OpenSSH ≥ 10.6 `ssh-agent` with
-`ssh-add -c` and pass the public half (`--pq ~/.ssh/id_mldsa44_ed25519.pub`). The agent then asks its
-`SSH_ASKPASS` helper before every signature; a declined prompt makes keyanchor stop with nothing written.
-Third-party helpers can turn that prompt into Touch ID; review one before trusting it with your key.
-
-## Ship the proof with your releases
-
-People who download only `app.tar.gz` from a release page have no `.keyanchor/` folder. Attach the whole
-proof as one small file:
-
-```sh
-keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz
-keyanchor upgrade                          # once Bitcoin confirmed
-keyanchor bundle && gh release upload v1.0 keyanchor-bundle.json
-```
-
-Anyone with the download, no clone needed:
+Download the release file and its proof bundle into the same folder. Replace `app.tar.gz` below with the file you downloaded. You need keyanchor and the publisher’s expected
+SSH key fingerprint from a source you already trust. You do not need a private key or a Git clone.
 
 ```sh
 keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz
 ```
 
-The bundle is untrusted input like any download: it only carries the statements, signatures and Bitcoin
-proofs, and `verify` judges them exactly as it judges a repository's `.keyanchor/` folder.
+Require a verified file result. If the bundle contains several identities, a green file result alone
+does not identify the publisher. Check which binding the matching countersignature references and
+compare its original SSH key fingerprint with the one you trust.
+A bundle can omit an earlier binding or revocation. Keep previously trusted proofs for comparison.
+To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in the checkout.
 
-## Show it on GitHub
+## What the result means
 
-Add the action to your repository and every push gets a ✅/❌ check with a summary table on the run page:
+| Result | What to do |
+|---|---|
+| Verified | The supplied proofs passed. Check the publisher’s fingerprint. |
+| Pending | The Bitcoin proof is still pending. The publisher can run `keyanchor upgrade` later and share the updated bundle. |
+| Unverifiable | Keyanchor could not finish the check. Read the reason and retry when it is resolved. |
+| Refuted | The evidence failed a check or does not cover this file. Do not accept the download as verified. |
 
-```yaml
-# .github/workflows/keyanchor.yml
-name: keyanchor
-on: [push]
-jobs:
-  verify:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.1.0
-        # with:
-        #   refs: HEAD               # also require this commit's tree to be countersigned
-        #   files: dist/app.tar.gz   # or these release files
-```
+## Learn more
 
-Then show the badge in your README:
-
-```markdown
-[![keyanchor](https://github.com/OWNER/REPO/actions/workflows/keyanchor.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/keyanchor.yml)
-```
-
-Pending proofs (the first hours after stamping) pass with a warning; set `fail-on-pending: true` to make
-them fail. The action builds a post-quantum `ssh-keygen` from the pinned, checksum-verified OpenSSH
-release (about a minute) because runner images do not ship one yet.
-
-## How it works
-
-`.keyanchor/statements/` holds content-addressed statements: canonical JSON named by its SHA-256, one
-`.sig` file per required signature, one `.ots` OpenTimestamps proof. Commit it with your code; it is public
-by design.
-
-| Statement | Signed by | Says |
-|---|---|---|
-| `binding` | classical key **and** PQ key | this classical key's holder chose this PQ key |
-| `rotation` | current PQ key **and** new PQ key | authority moves to the new key |
-| `revocation` | the revoked PQ key | this key's authority ends here |
-| `countersign` | the in-force PQ key | these SHA-256 digests of git trees and files are mine |
-
-Verification follows [ERC-8373](https://eip.tools/eip/8373)'s anchored key-chain model, adapted to SSH keys,
-and orders everything by **Bitcoin block height** — never by self-declared dates, never by block header
-times (those can go backwards):
-
-1. Per classical key, the binding with the earliest anchor wins. Two in the same block: undecidable.
-2. A rotation counts only if anchored after its predecessor and before that predecessor's revocation.
-3. A countersignature counts only if its signer was in force at the countersignature's anchor block.
-4. A binding that embeds a GitHub key snapshot must contain its classical key.
-
-Byte-level format and the full algorithm: [docs/SPEC.md](docs/SPEC.md).
-
-## What it proves — and what it doesn't
-
-- **Proves:** by Bitcoin block *h*, the holder of classical key K declared post-quantum key P (both
-  signed), and the key in force vouched for exactly these SHA-256 digests.
-- **Identity:** `--github` embeds your published key list in the signed, anchored statement, so the
-  claim survives later key changes and GitHub itself. It is a snapshot *you* took; a signed commit or a
-  `--claim dns=…` record you publish corroborates it.
-- **Anchors:** Bitcoin attestations are hash paths into block Merkle roots. Shor's algorithm does not
-  apply to hashes; Grover leaves ~128-bit security.
-- **Not proven:** that a person, not just a key, is who GitHub says; that your key was not stolen
-  *before* you bound it. And it only protects you with verifiers that enforce these rules — that is why
-  the spec is open and the tool is free.
-
-## Trust and network
-
-| What | Who | Note |
-|---|---|---|
-| Stamping | the 4 public OpenTimestamps calendars | ≥ 2 must answer; the hash you send is blinded with a random nonce |
-| Upgrading | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com` | a failing calendar is skipped, not fatal |
-| Block headers | one Esplora API (`--explorer`, default blockstream.info) | a lying explorer can mislead you; for high stakes point `--explorer` at your own node (`http://localhost` allowed) |
-| GitHub keys | `api.github.com` / `github.com` | only with `--github` or `--live-github` |
-
-Nothing else leaves your machine: no telemetry, no keyanchor server. And no cryptocurrency: keyanchor
-needs no coins, no wallet and no fees. It sends only a hash, the public calendars pay for the Bitcoin
-transaction, and `verify` reads public block headers.
-
-Known quirk: macOS's system Python (LibreSSL) cannot complete TLS with `a.pool.opentimestamps.org`; the
-other calendars cover it, so you only see a warning.
-
-**Release provenance.** PyPI releases are built and uploaded by
-[`.github/workflows/release.yml`](.github/workflows/release.yml) through Trusted Publishing: no upload
-token exists, and every file carries a Sigstore-signed attestation naming this repository and workflow
-(PyPI shows it as "Provenance" on the release page).
-
-## Roadmap
-
-What is done, what comes next, and what is deliberately not planned: [docs/ROADMAP.md](docs/ROADMAP.md).
+[Use without the menu](docs/GUIDE.md#use-without-the-menu) · [Password managers](docs/GUIDE.md#use-with-your-password-manager) · [Sign a release](docs/GUIDE.md#ship-the-proof-with-your-releases) · [GitHub Action](docs/GUIDE.md#show-it-on-github) · [How the proof works](docs/GUIDE.md#how-it-works) · [What it proves](docs/GUIDE.md#what-it-proves--and-what-it-doesnt) · [Trust and network](docs/GUIDE.md#trust-and-network) · [Roadmap](docs/ROADMAP.md)
 
 ## Contributing
 

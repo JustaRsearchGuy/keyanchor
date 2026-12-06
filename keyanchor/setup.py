@@ -78,8 +78,8 @@ def _in_git_repo(folder: str) -> bool:
 
 def _onboard(args: argparse.Namespace, store: Store) -> int:
     where = render.style(sys.stdout, "36", _home(os.path.abspath(args.dir)) + "/")
-    lines = ["Links your GitHub SSH key to a new post-quantum key and timestamps",
-             "it in Bitcoin: proof of who you are, even after quantum computers arrive.",
+    lines = ["Links your existing GitHub SSH key to a new post-quantum key. A Bitcoin",
+             "timestamp proves you chose it first, before quantum computers can forge keys.",
              "",
              render.style(sys.stdout, "2", "~2 min · saves to ") + where]
     # The proof belongs in a repository people can see; a first run elsewhere is usually a wrong folder.
