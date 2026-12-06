@@ -32,7 +32,7 @@ signing key.
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
 
-**0.2.0** brought 11 (Touch ID), 13 (automatic proofs), 14 (two explorers), 15 (fully offline
+**0.2.0** (released 2026-12-06) brought 11 (Touch ID), 13 (automatic proofs), 14 (two explorers), 15 (fully offline
 verification), 16 (Finder right-click), 19 (whole history) and 20 (beyond GitHub). 16 and 17 are thin
 layers over the same CLI: no second implementation, the verdicts stay identical. A full Mac app (12) waits
 until users ask for more than these.
