@@ -25,6 +25,8 @@ finds it by itself. Linux works the same with Homebrew on Linux, or with OpenSSH
 distribution and `pipx install keyanchor`. Windows: use WSL for now.
 [Platforms, tab completion, uninstall](docs/GUIDE.md#install-details).
 
+To update: `brew upgrade keyanchor`, or `pipx upgrade keyanchor` if you installed it with pipx.
+
 ## Start
 
 ```sh
