@@ -22,7 +22,7 @@ field validation · `verify.py` chain resolution and content checks · `keys.py`
 1Password, ~/.ssh) and matches them to GitHub · `render.py` what people see (terminal,
 Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh`: the GitHub Action;
 `scripts/build-openssh.sh`: pinned post-quantum `ssh-keygen` for CI; `scripts/demo.sh` + `scripts/ansi2svg.py`
-regenerate the README screenshot `docs/demo.svg` from a real run. Runner from a checkout: `bin/keyanchor`.
+regenerate the user-guide screenshot `docs/demo.svg` from a real run. Runner from a checkout: `bin/keyanchor`.
 
 ## Test
 `python3 -m unittest discover -s tests -t .` — flow tests need `ssh-keygen` with final `mldsa44-ed25519`

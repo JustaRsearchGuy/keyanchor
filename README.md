@@ -43,8 +43,8 @@ whichever hand-over came first.
 
 - **No Python package dependencies.** Standard library only (Python 3.9+; macOS's built-in `python3` is
   enough). It needs `git` and OpenSSH ≥ 10.6, see [Install](#install).
-- **No home-made crypto.** Every signature is OpenSSH SSHSIG made and checked by your system `ssh-keygen`.
-- **No SHA-1 trust.** Git trees are re-hashed file by file with SHA-256; git's SHA-1 ids are never what is signed.
+- **No home-made crypto.** Every signature is an OpenSSH SSHSIG, made and checked by OpenSSH's own `ssh-keygen`.
+- **No SHA-1 trust.** Git trees are re-hashed file by file with SHA-256; verification never relies on git's SHA-1 ids.
 - **No accounts, no server, no fees.** Public OpenTimestamps calendars pay the Bitcoin fee for everyone.
 
 > [!IMPORTANT]
@@ -55,8 +55,9 @@ whichever hand-over came first.
 
 > [!NOTE]
 > **Nothing about you leaves your machine** except a blinded 32-byte hash sent to the timestamp
-> calendars, reads of public Bitcoin block headers during `verify`, and (only with `--github`) a
-> lookup of your public GitHub keys. No telemetry, no account, no keyanchor server.
+> calendars, reads of public Bitcoin block data (`verify`, `upgrade`), a lookup of your public GitHub
+> keys (only with `--github` or `--live-github`), and, only if you choose the 1Password backup, your
+> encrypted key file sent to your own vault. No telemetry, no account, no keyanchor server.
 
 ## Install
 
@@ -71,11 +72,11 @@ instead of replacing it (or its Keychain options), and keyanchor finds it by its
 | Platform | Status |
 |---|---|
 | macOS | ✅ supported and tested in CI; OpenSSH 10.6 from Homebrew as above |
-| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution, Homebrew on Linux, or [built from source](scripts/build-openssh.sh) (some distributions still ship 10.5) |
+| Linux | ✅ supported and tested in CI; needs OpenSSH ≥ 10.6 from your distribution or Homebrew on Linux (some distributions still ship 10.5). [Built from source](scripts/build-openssh.sh) it handles Ed25519 SSH keys only; put its folder first in `PATH` or set `KEYANCHOR_SSH_KEYGEN` |
 | Windows | ⏳ not yet: Microsoft's OpenSSH for Windows is still older than 10.6. Use WSL (Linux on Windows) meanwhile; native support and Windows Hello are on the [roadmap](docs/ROADMAP.md) |
 
-Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run
-`bin/keyanchor` from a checkout. Python ≥ 3.9 and `git`, nothing else.
+Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run `bin/keyanchor` from a
+checkout. You also need Python ≥ 3.9, `git` and OpenSSH ≥ 10.6.
 
 <details>
 <summary><b>Tab completion</b> (comes with Homebrew)</summary>
@@ -86,7 +87,7 @@ fish:
 keyanchor completions fish | tee ~/.config/fish/completions/{keyanchor,ka}.fish >/dev/null
 ```
 
-zsh (in a shell where `compinit` has run):
+zsh (needs zsh's completion system: if `~/.zshrc` has no `compinit` line, add `autoload -Uz compinit && compinit` first):
 
 ```sh
 echo 'eval "$(keyanchor completions zsh)"' >> ~/.zshrc
@@ -106,7 +107,7 @@ echo 'eval "$(keyanchor completions bash)"' >> ~/.bashrc
 `brew uninstall keyanchor` (or `pipx uninstall keyanchor`). keyanchor never deletes your
 keys: your post-quantum key in `~/.ssh`, its backup in your password manager and the `.keyanchor/`
 proofs in your repositories stay. Delete them yourself only if you are sure; a published binding cannot
-be recalled from Bitcoin, so revoke the key first (`keyanchor` → Revoke) if you stop using it.
+be recalled from Bitcoin, so revoke the key first (`keyanchor` → *Revoke my key*) if you stop using it.
 
 </details>
 
@@ -123,7 +124,7 @@ backup, the Bitcoin timestamp. Afterwards the same command opens a menu: check y
 release, make a release bundle, back up, replace or revoke your key. Arrow keys or numbers; `q` quits.
 
 Keep a recoverable backup of the new private key and its passphrase; the menu offers one. Only the public
-proof folder, `.keyanchor/`, belongs in Git. When the status says **pending**, come back in a few hours
+proof folder, `.keyanchor/`, belongs in Git. When the status says **waiting for Bitcoin**, come back in a few hours
 and choose *Check my status* (or run `keyanchor upgrade`) to collect the Bitcoin proof. No wallet, no coins.
 
 ## Verify a download
@@ -135,10 +136,10 @@ SSH key fingerprint from a source you already trust. You do not need a private k
 keyanchor verify --bundle keyanchor-bundle.json --file app.tar.gz
 ```
 
-Require a verified file result. If the bundle contains several identities, a green file result alone
-does not identify the publisher. Check which binding the matching countersignature references and
-compare its original SSH key fingerprint with the one you trust.
-A bundle can omit an earlier binding or revocation. Keep previously trusted proofs for comparison.
+Require ✔ on the *Checked* line for your file. Then compare the *GitHub key* `SHA256:` fingerprint in the
+Identity section with the one you trust. If the result lists more than one Identity, keyanchor 0.1 cannot
+show which one vouched for the file: do not rely on it. A bundle can leave out older proofs, so keep
+proofs you trusted before and compare.
 To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in the checkout.
 
 ## What the result means
@@ -147,7 +148,7 @@ To verify a Git tag’s file tree instead, run `keyanchor verify --ref v1.0` in 
 |---|---|
 | Verified | The supplied proofs passed. Check the publisher’s fingerprint. |
 | Pending | The Bitcoin proof is still pending. The publisher can run `keyanchor upgrade` later and share the updated bundle. |
-| Unverifiable | Keyanchor could not finish the check. Read the reason and retry when it is resolved. |
+| Unverifiable | keyanchor could not finish the check. Read the reason and retry when it is resolved. |
 | Refuted | The evidence failed a check or does not cover this file. Do not accept the download as verified. |
 
 ## Learn more

@@ -154,7 +154,8 @@ even with SHA-1 collisions or a key broken after the anchor.
 
 ## 20. Beyond GitHub
 
-Only one step of keyanchor uses GitHub: at `init --github USER`, it downloads `github.com/USER.keys` and checks
+Only one step of keyanchor uses GitHub: at `init --github USER`, it downloads USER's public SSH keys from
+GitHub (commit-signing keys from `api.github.com`, login keys from `github.com/USER.keys`) and checks
 that the SSH key being bound is listed there. Everything else (signatures, Bitcoin anchors, verification)
 does not depend on where the code is hosted.
 

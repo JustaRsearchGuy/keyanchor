@@ -30,6 +30,9 @@ The end-to-end tests need `ssh-keygen` with final `mldsa44-ed25519` keys (OpenSS
 it. CI builds OpenSSH 10.6p2 from source, so they always run there. Locally:
 `export PATH="$(bash scripts/build-openssh.sh /tmp):$PATH"` (about a minute, checksum-verified).
 
+The terminal screenshot `docs/demo.svg` in the user guide comes from a real run: regenerate it with
+`bash scripts/demo.sh` when the output changes.
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org) (`fix: …`, `feat: …`).
 User-visible changes go into `CHANGELOG.md` under `Unreleased` in the same pull request.
 

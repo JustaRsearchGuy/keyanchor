@@ -69,7 +69,7 @@ normalized public keys fetched at `fetched_at`. `claims` (optional): object of s
 
 ```
 keyanchor-tree-v1\n
-<line>\n   for every entry of `git ls-tree -r --full-tree <commit>`, sorted by path bytes
+<line>\n   for every entry of git ls-tree -r --full-tree <commit>, sorted by path bytes
 ```
 
 with `<line>` = `<mode> blob <sha256 of blob content> <path>` for files and symlinks, and
@@ -132,7 +132,7 @@ none. Matching is by content only: commit ids, ref names and file names never de
 A bundle carries a whole store in one JSON file: `{"format": "keyanchor-bundle/v1", "files": {NAME: BASE64}}`
 where every NAME is exactly `<address>.json`, `<address>.ots` or `<address>.<role>.sig` (§1) and BASE64 is
 the file's bytes. A verifier MUST reject any other name (no directories, no other characters), SHOULD cap
-the bundle size, writes the files into an empty store, and then verifies that store as in §5–§7. The verifier evaluates only the supplied statements. A valid bundle can omit earlier bindings or revocations. Applications must establish the expected signer independently.
+the bundle size, writes the files into an empty store, and then verifies that store as in §5–§7. The verifier evaluates only the supplied statements. A valid bundle can omit earlier bindings or revocations. Applications MUST establish the expected signer independently.
 
 ## 9. CLI exit codes
 

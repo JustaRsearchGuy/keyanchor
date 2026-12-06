@@ -14,6 +14,12 @@ keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
 git add .keyanchor && git commit -m "keyanchor: bind post-quantum key"
 ```
 
+**Then:** back up the new key and its passphrase (`init` reminds you too):
+
+```sh
+keyanchor backup
+```
+
 **2. A few hours later:** fetch the Bitcoin proof. Run it again until nothing is pending.
 
 ```sh
@@ -43,7 +49,7 @@ keyanchor verify --ref v1.0 --file dist/app.tar.gz
 </p>
 
 <sub>A real run, minutes after stamping: the genuine file waits for Bitcoin (◷), the tampered copy is refuted (✘).
-Once the proof is available, run `keyanchor upgrade` and verify again. Regenerate with `bash scripts/demo.sh`.</sub>
+Once the proof is available, run `keyanchor upgrade` and verify again.</sub>
 
 Keys appear as the same `SHA256:` fingerprints that `ssh-keygen -l` and GitHub's key settings show, so
 you can compare them by eye. Colours appear in a terminal; `NO_COLOR` turns them off. `--format json`
@@ -53,14 +59,14 @@ gives scripts the same rows; `--details` adds the per-statement technical report
 |---|---|
 | `0` | verified |
 | `1` | refuted — a signature, proof or rule failed, or nothing covers the content you asked about |
-| `2` | unverifiable — offline, explorer unreachable, or an undecidable tie |
+| `2` | unverifiable (offline, explorer unreachable, an undecidable tie) or usage error |
 | `3` | pending — waiting for Bitcoin; run `keyanchor upgrade` |
 
 Use `--no-stamp` on a signing command to defer the calendar submission. Run `keyanchor stamp` later, then `keyanchor upgrade` to retrieve the completed proof.
 
 Rotating or retiring keys: `keyanchor rotate --old-pq A --new-pq B` hands authority to a new post-quantum
 key (both sign). `keyanchor revoke --pq A` ends A's authority from the revocation's anchor block.
-`keyanchor stamp` retries statements that never reached a calendar. `--dir` points at a store elsewhere.
+`--dir` points at a store elsewhere.
 
 **Back up your post-quantum key.** Rotation and revocation need it to sign; a lost key cannot hand over
 authority, and the original SSH key cannot authorize a rotation.
@@ -84,9 +90,10 @@ The **new post-quantum key** defaults to a passphrase-protected file. A password
 With a connected 1Password CLI, `keyanchor backup` uploads the file as a Document. Save the
 passphrase separately in the item. Manual mode prints instructions; you must copy the file yourself.
 
-For approval on each use through OpenSSH, load the new key into a compatible OpenSSH agent with
-`ssh-add -c` and give keyanchor the public file via `--pq ~/.ssh/id_mldsa44_ed25519.pub`.
-The agent’s confirmation helper controls the prompt.
+For approval on each use through OpenSSH, load the new key into an agent from OpenSSH 10.6 or newer
+(with Homebrew: `/opt/homebrew/opt/openssh/bin/ssh-agent` and `/opt/homebrew/opt/openssh/bin/ssh-add -c`;
+macOS's built-in agent cannot hold this key type) and give keyanchor the public file via
+`--pq ~/.ssh/id_mldsa44_ed25519.pub`. `-c` needs an `ssh-askpass` program to show the prompt.
 
 ## Ship the proof with your releases
 
@@ -97,11 +104,11 @@ proof as one small file:
 keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz
 ```
 
-Once Bitcoin has confirmed it (usually 1–3 hours), fetch the proof and attach the bundle:
+Once Bitcoin has confirmed it (usually 1–3 hours), fetch the proof and attach the bundle. `upgrade` stops
+the line while the proof is still pending; `--clobber` replaces a bundle you attached earlier:
 
 ```sh
-keyanchor upgrade
-keyanchor bundle && gh release upload v1.0 keyanchor-bundle.json
+keyanchor upgrade && keyanchor bundle && gh release upload --clobber v1.0 keyanchor-bundle.json
 ```
 
 Anyone with the download, no clone needed:
@@ -159,7 +166,8 @@ Then show the badge in your README:
 
 Pending proofs (the first hours after stamping) pass with a warning; set `fail-on-pending: true` to make
 them fail. The action builds a post-quantum `ssh-keygen` from the pinned, checksum-verified OpenSSH
-release (build time varies) because runner images do not ship one yet.
+release (build time varies) because runner images do not ship one yet. That build checks Ed25519 SSH
+keys only, so the action currently supports bindings made with an Ed25519 key.
 
 ## How it works
 
@@ -176,7 +184,8 @@ by design.
 
 ![Two keys sign the original binding. A later competing binding has a higher Bitcoin block number.](how-it-works.svg)
 
-Verification follows [ERC-8373](https://eip.tools/eip/8373)'s anchored key-chain model, adapted to SSH keys,
+Verification follows the anchored key-chain model of [ERC-8373](https://eips.ethereum.org/EIPS/eip-8373)
+(an Ethereum draft standard; keyanchor uses only its rules, nothing on Ethereum), adapted to SSH keys,
 and orders everything by **Bitcoin block height** — never by self-declared dates, never by block header
 times (those can go backwards):
 
@@ -207,8 +216,9 @@ Byte-level format and the full algorithm: [Specification](SPEC.md).
 |---|---|---|
 | Stamping | the 4 public OpenTimestamps calendars | ≥ 2 must answer; the hash you send is blinded with a random nonce |
 | Upgrading | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com` | a failing calendar is skipped, not fatal |
-| Block headers | one Esplora API (`--explorer`, default blockstream.info) | a lying explorer can mislead you; for high stakes point `--explorer` at your own node (`http://localhost` allowed) |
+| Block headers | one Esplora API (`--explorer`, default blockstream.info) | a lying explorer can mislead you; for high stakes point `--explorer` at an Esplora server (for example electrs) on your own node (`http://localhost` allowed) |
 | GitHub keys | `api.github.com` / `github.com` | only with `--github` or `--live-github` |
+| GitHub Action | `cdn.openbsd.org` | downloads the pinned, checksum-verified OpenSSH source |
 
 Normal stamping sends the calendars a blinded digest. File contents stay local. Optional 1Password
 backup sends the private-key file to your selected vault. Publishing the proof bundle shares its

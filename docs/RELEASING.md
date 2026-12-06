@@ -17,6 +17,9 @@ The keyanchor countersignature below covers the tagged Git tree. PyPI build prov
 
 ## Each release
 
+Replace every `vX.Y.Z` below with the new version (for example `v0.1.2`) before pasting;
+`bin/keyanchor --version` shows the version in the checkout.
+
 1. Bump `__version__` in `keyanchor/__init__.py`, move `## Unreleased` in `CHANGELOG.md` under the new
    version, commit.
 2. Tag and countersign the release with the post-quantum key:

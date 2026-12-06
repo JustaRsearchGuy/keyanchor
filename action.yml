@@ -7,7 +7,7 @@ branding:
 
 inputs:
   dir:
-    description: Store directory.
+    description: Folder with the keyanchor proofs.
     default: .keyanchor
   refs:
     description: Git refs whose tree must be covered by a valid countersignature, one per line (e.g. HEAD).
