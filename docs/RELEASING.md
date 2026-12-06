@@ -7,7 +7,8 @@ The keyanchor countersignature below covers the tagged Git tree. PyPI build prov
 1. **PyPI account** with two-factor authentication.
 2. **Trusted publisher on PyPI** (Account → Publishing → *Add a new pending publisher*):
    project `keyanchor`, owner `JustaRsearchGuy`, repository `keyanchor`, workflow `release.yml`,
-   environment `pypi`. No token is created or stored anywhere.
+   environment `pypi`. No token is created or stored anywhere. The owner is the **GitHub** name, spelled
+   exactly as in the repository URL, not the PyPI username; a mismatch fails with `invalid-publisher`.
 3. **GitHub environment `pypi`** (repository Settings → Environments → New environment), with yourself as
    *required reviewer*: every upload then waits for your click.
 4. **Homebrew tap**: a public repository `JustaRsearchGuy/homebrew-tap` holding `Formula/keyanchor.rb`.
@@ -32,3 +33,6 @@ The keyanchor countersignature below covers the tagged Git tree. PyPI build prov
 4. Homebrew: `bash scripts/brew-formula.sh vX.Y.Z > ../homebrew-tap/Formula/keyanchor.rb`, commit and
    push the tap, then check `brew install JustaRsearchGuy/tap/keyanchor` and `ka --version`.
 5. Check: `pipx install keyanchor` works and the PyPI release page shows *Provenance* for each file.
+6. GitHub Marketplace: on the release page, *Edit* → *Publish this Action to the GitHub Marketplace*,
+   categories Security and Continuous integration. The Marketplace reads `action.yml` from the tag, so its
+   `description` must already be under 125 characters when you tag.
