@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/JustaRsearchGuy/keyanchor/actions/workflows/ci.yml"><img src="https://github.com/JustaRsearchGuy/keyanchor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/JustaRsearchGuy/keyanchor/actions/workflows/keyanchor.yml"><img src="https://github.com/JustaRsearchGuy/keyanchor/actions/workflows/keyanchor.yml/badge.svg" alt="keyanchor: this repository's own proofs, checked on every push"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
 </p>
 

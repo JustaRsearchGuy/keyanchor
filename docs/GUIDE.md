@@ -324,7 +324,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.2.0
+      - uses: JustaRsearchGuy/keyanchor@v0.2.1
         # with:
         #   refs: HEAD               # also require this commit's tree to be countersigned
         #   files: dist/app.tar.gz   # or these release files
@@ -362,7 +362,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.2.0
+      - uses: JustaRsearchGuy/keyanchor@v0.2.1
         with:
           mode: upgrade
 ```

@@ -1,0 +1,19 @@
+name: keyanchor
+
+# keyanchor checks its own proofs with the published Action, so the README badge shows the real result.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: JustaRsearchGuy/keyanchor@377b6ba86c7c6409e1f99872c07924c5cff9eafc # v0.2.1
