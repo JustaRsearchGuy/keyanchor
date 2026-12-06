@@ -27,6 +27,7 @@ signing key.
 | 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x |
 | 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile |
 | 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | 📋 planned for 0.2.0 |
+| 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | 📋 planned for 0.2.x |
 
 **0.2.0 order:** 15 (fully offline verification) first, then 11 (Touch ID), 16 (Finder right-click), 13
 (automatic proofs), 14 (two explorers) and 19 (whole history). Offline checking comes first because it lets an
@@ -147,6 +148,25 @@ recomputes the root and reports the first commit that no longer matches.
 Like every anchor it proves "this history existed by block *h*", never an earlier date: Bitcoin cannot be
 backdated in either direction. What it adds is that nobody can later rewrite the past without detection,
 even with SHA-1 collisions or a key broken after the anchor.
+
+## 20. Beyond GitHub
+
+Only one step of keyanchor uses GitHub: at `init --github USER`, it downloads `github.com/USER.keys` and checks
+that the SSH key being bound is listed there. Everything else (signatures, Bitcoin anchors, verification)
+does not depend on where the code is hosted.
+
+| Host | Public key list | Status |
+|---|---|---|
+| GitHub | `github.com/USER.keys` | ✅ today |
+| GitLab, also self-hosted | `gitlab.com/USER.keys`, same format | 📋 |
+| Codeberg, Forgejo, Gitea, also self-hosted | `codeberg.org/USER.keys`, same format | 📋 same code as GitLab |
+| Own SSH server (bare repositories) | none | ✅ today with `--classical`: no host check; publish your fingerprint yourself |
+| ngit (Nostr) | Nostr keys, not SSH keys | 💡 a separate design, on demand |
+
+Planned: `init --forge https://codeberg.org/USER` (any of these hosts, at any address). The binding records
+it as a new `forge` entry next to `github` in `identity` (SPEC §3), with the host, user, URL and the keys
+found. Verifiers check it the same way as `github`; older verifiers ignore the new entry and still check
+the signatures and the Bitcoin anchor.
 
 ## Not planned
 
