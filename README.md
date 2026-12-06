@@ -61,13 +61,13 @@ whichever hand-over came first.
 ## Install
 
 ```sh
-brew install JustaRsearchGuy/tap/keyanchor      # also installs the short name: ka
-brew install openssh && brew unlink openssh    # OpenSSH 10.6, next to the system one
+brew install JustaRsearchGuy/tap/keyanchor
+brew install openssh && brew unlink openssh
 ```
 
-keyanchor needs **OpenSSH ≥ 10.6**, the first release with final post-quantum keys. macOS still ships
-10.5; the second line installs 10.6 without replacing your system `ssh` (and its Keychain options), and
-keyanchor finds it by itself.
+The first line installs keyanchor and its short name `ka`. keyanchor needs **OpenSSH ≥ 10.6**, the first
+release with final post-quantum keys. macOS still ships 10.5; the second line installs 10.6 next to your
+system `ssh` without replacing it (or its Keychain options), and keyanchor finds it by itself.
 
 | Platform | Status |
 |---|---|
@@ -78,24 +78,46 @@ keyanchor finds it by itself.
 Without Homebrew: `pipx install keyanchor` (PyPI, with signed provenance), or run
 `bin/keyanchor` from a checkout. Python ≥ 3.9 and `git`, nothing else.
 
-**Tab completion** comes with Homebrew. Otherwise, for commands and flags:
+<details>
+<summary><b>Tab completion</b> (comes with Homebrew)</summary>
+
+fish:
 
 ```sh
-keyanchor completions fish | tee ~/.config/fish/completions/{keyanchor,ka}.fish >/dev/null   # fish
-echo 'eval "$(keyanchor completions zsh)"' >> ~/.zshrc     # zsh (after compinit)
-echo 'eval "$(keyanchor completions bash)"' >> ~/.bashrc   # bash
+keyanchor completions fish | tee ~/.config/fish/completions/{keyanchor,ka}.fish >/dev/null
 ```
 
-**Uninstall:** `brew uninstall keyanchor` (or `pipx uninstall keyanchor`). keyanchor never deletes your
+zsh (in a shell where `compinit` has run):
+
+```sh
+echo 'eval "$(keyanchor completions zsh)"' >> ~/.zshrc
+```
+
+bash:
+
+```sh
+echo 'eval "$(keyanchor completions bash)"' >> ~/.bashrc
+```
+
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+`brew uninstall keyanchor` (or `pipx uninstall keyanchor`). keyanchor never deletes your
 keys: your post-quantum key in `~/.ssh`, its backup in your password manager and the `.keyanchor/`
 proofs in your repositories stay. Delete them yourself only if you are sure; a published binding cannot
 be recalled from Bitcoin, so revoke the key first (`keyanchor` → Revoke) if you stop using it.
 
+</details>
+
 ## Start
 
 ```sh
-keyanchor      # or the short name: ka
+keyanchor
 ```
+
+Or the short name: `ka`.
 
 The first time, it walks you through everything: your GitHub username, a new post-quantum key, the
 backup, the Bitcoin timestamp. Afterwards the same command opens a menu: check your status, sign a

@@ -19,11 +19,14 @@ The keyanchor countersignature below covers the tagged Git tree. PyPI build prov
 
 1. Bump `__version__` in `keyanchor/__init__.py`, move `## Unreleased` in `CHANGELOG.md` under the new
    version, commit.
-2. Tag and countersign the release with the post-quantum key, then wait for Bitcoin:
+2. Tag and countersign the release with the post-quantum key:
    ```sh
    git tag -s vX.Y.Z -m "keyanchor X.Y.Z" && git push origin vX.Y.Z
    keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref vX.Y.Z
-   keyanchor upgrade          # a few hours later, until nothing is pending
+   ```
+   A few hours later, once Bitcoin has confirmed it (run `upgrade` again until nothing is pending):
+   ```sh
+   keyanchor upgrade
    git add .keyanchor && git commit --only .keyanchor -m "keyanchor: countersign vX.Y.Z" && git push
    ```
 3. Run `keyanchor bundle` and check the bundle before publishing:

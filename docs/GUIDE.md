@@ -6,24 +6,36 @@
 
 Every step is also a plain command, for scripts and CI. In the repository you publish:
 
+**1. Once:** bind your current key to a new post-quantum key. keyanchor asks for the new key's passphrase
+and finds the key GitHub knows as you, in your ssh-agent, 1Password or `~/.ssh`.
+
 ```sh
-# 1. Once: bind your current key to a new post-quantum key (prompts for the new key's passphrase).
-#    keyanchor finds the key GitHub knows as you: in your ssh-agent, 1Password or ~/.ssh.
 keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
 git add .keyanchor && git commit -m "keyanchor: bind post-quantum key"
+```
 
-# 2. A few hours later: fetch the Bitcoin proof. Rerun until nothing is pending.
+**2. A few hours later:** fetch the Bitcoin proof. Run it again until nothing is pending.
+
+```sh
 keyanchor upgrade && git add .keyanchor && git commit -m "keyanchor: bitcoin proofs"
+```
 
-# 3. Every release: vouch for the exact content with your post-quantum key.
+**3. Every release:** vouch for the exact content with your post-quantum key.
+
+```sh
 keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz
 ```
 
-Anyone, any time later:
+Anyone, any time later, checks the whole chain:
 
 ```sh
-keyanchor verify                                    # the whole chain
-keyanchor verify --ref v1.0 --file dist/app.tar.gz  # is this exact content vouched for?
+keyanchor verify
+```
+
+or whether this exact content is vouched for:
+
+```sh
+keyanchor verify --ref v1.0 --file dist/app.tar.gz
 ```
 
 <p align="center">
@@ -63,6 +75,11 @@ With `--github`, keyanchor looks for a local key that matches the account’s pu
 Supported discovery paths include password-manager agent sockets, the configured GitHub
 `IdentityAgent` and `SSH_AUTH_SOCK`. Approval prompts depend on the agent and its settings.
 
+keyanchor never changes your SSH configuration: it calls OpenSSH 10.6's `ssh-keygen` directly, and your
+logins keep using your usual `ssh`. Do not put `ssh-mldsa44-ed25519` into a shared `~/.ssh/config` while
+Apple's built-in `ssh` (or another older client) reads it: it stops at algorithms it does not know, even
+for unrelated hosts. Keep such settings in a separate config file that only OpenSSH 10.6 uses.
+
 The **new post-quantum key** defaults to a passphrase-protected file. A password manager is optional.
 With a connected 1Password CLI, `keyanchor backup` uploads the file as a Document. Save the
 passphrase separately in the item. Manual mode prints instructions; you must copy the file yourself.
@@ -78,7 +95,12 @@ proof as one small file:
 
 ```sh
 keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz
-keyanchor upgrade                          # once Bitcoin confirmed
+```
+
+Once Bitcoin has confirmed it (usually 1–3 hours), fetch the proof and attach the bundle:
+
+```sh
+keyanchor upgrade
 keyanchor bundle && gh release upload v1.0 keyanchor-bundle.json
 ```
 
@@ -93,11 +115,16 @@ proofs, and `verify` judges them exactly as it judges a repository's `.keyanchor
 
 ### Sign every earlier release at once
 
-A project with years of releases can cover all its tags in one signature. `--ref` repeats, so:
+A project with years of releases can cover all its tags in one signature. `--ref` repeats, so in bash or zsh:
 
 ```sh
-keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 $(git tag | sed 's/^/--ref=/')   # bash, zsh
-keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 (git tag | sed 's/^/--ref=/')    # fish
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 $(git tag | sed 's/^/--ref=/')
+```
+
+In fish:
+
+```fish
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 (git tag | sed 's/^/--ref=/')
 ```
 
 Each tag's files are re-hashed with SHA-256 and anchored together. This proves the releases existed **by
