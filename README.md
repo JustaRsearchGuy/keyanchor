@@ -61,13 +61,12 @@ whichever hand-over came first.
 ## Install
 
 ```sh
-brew install JustaRsearchGuy/tap/keyanchor
-brew install openssh && brew unlink openssh
+brew install JustaRsearchGuy/tap/keyanchor openssh && brew unlink openssh
 ```
 
-The first line installs keyanchor and its short name `ka`. keyanchor needs **OpenSSH ≥ 10.6**, the first
-release with final post-quantum keys. macOS still ships 10.5; the second line installs 10.6 next to your
-system `ssh` without replacing it (or its Keychain options), and keyanchor finds it by itself.
+This installs keyanchor (and its short name `ka`) and **OpenSSH 10.6**, the first release with final
+post-quantum keys. macOS still ships 10.5; `brew unlink openssh` keeps 10.6 next to your system `ssh`
+instead of replacing it (or its Keychain options), and keyanchor finds it by itself.
 
 | Platform | Status |
 |---|---|
