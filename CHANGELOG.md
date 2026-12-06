@@ -14,6 +14,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - GitHub Action: shorter description, so it can be listed in the GitHub Marketplace (limit 125 characters).
 - Homebrew: install by the full name `JustaRsearchGuy/tap/keyanchor`; the formula's wrapper is now
   executable before completions are generated (the first install failed).
+- Menu: no longer crashes when the config folder cannot be written (read-only home, managed Macs); remembering
+  the proof folder is now best effort.
+- Menu: *Check my status* sends statements that never reached a calendar (set up or signed offline), instead
+  of showing "waiting" forever. `verify` now says "not sent to Bitcoin yet" for them.
+- Menu: signing a tag that is already signed asks before signing it again.
+- Esc (or an arrow key) in a typed answer cancels the question instead of ending up in the name or path.
+- `verify`, `upgrade` and *Check my status* show "checking Bitcoin blocks at …" while they wait for the
+  block explorer, and ask it once per block (about a third faster for proofs with two calendar anchors).
 
 ## 0.1.0
 

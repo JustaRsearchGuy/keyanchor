@@ -30,7 +30,7 @@ def _line(question: str, hint: str = "") -> str:
     sys.stdout.write(f"  {_mark()} {_style('1', question)} {hint + ' ' if hint else ''}")
     sys.stdout.flush()
     answer = sys.stdin.readline()
-    if not answer:
+    if not answer or "\x1b" in answer:  # end of input, or Esc / an arrow key: never part of a name or path
         raise Cancelled()
     return answer.strip()
 

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import sys
 import subprocess
@@ -68,6 +70,18 @@ class RenderTest(unittest.TestCase):
         finally:
             os.close(read_end)
             os.close(write_end)
+
+    def test_escape_in_a_typed_answer_cancels_instead_of_becoming_the_answer(self):
+        for typed in ("\x1b\n", "\x1b[A~/.ssh/key\n"):  # Esc then Enter; an arrow key pressed while typing a path
+            with mock.patch("sys.stdin", io.StringIO(typed)), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(prompt.Cancelled):
+                    prompt.ask("Path?")
+
+    def test_waiting_line_stays_out_of_piped_output(self):
+        piped = io.StringIO()
+        with render.waiting(piped, "checking Bitcoin blocks"):
+            pass
+        self.assertEqual(piped.getvalue(), "")  # json/markdown consumers and logs see nothing
 
     def test_menu_stops_when_its_terminal_closes(self):
         # Before the fix the menu redrew forever once its input terminal went away while output still worked:

@@ -8,7 +8,8 @@ ACTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 
 class ActionMetadataTest(unittest.TestCase):
     def test_marketplace_accepts_the_metadata(self):
-        text = open(ACTION, encoding="utf-8").read()
+        with open(ACTION, encoding="utf-8") as fh:
+            text = fh.read()
         top = dict(re.findall(r'^(name|description):\s*"?(.*?)"?\s*$', text, re.M))
         self.assertTrue(top.get("name"))
         self.assertLess(len(top.get("description", "")), 125)  # the Marketplace rejects longer ones

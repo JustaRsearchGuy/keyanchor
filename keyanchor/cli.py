@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 from . import __version__, keys, ots, render
 from .canon import canonical
@@ -18,7 +19,8 @@ from .ssh import (CLASSICAL_KEY_TYPES, EXPERIMENTAL_PQ_KEY_TYPE, PQ_KEY_TYPES, S
                   public_key_of, sign)
 from .ssh import verify as ssh_verify
 from .store import MAX_BUNDLE, SCHEMA, Store, make_bundle, namespace, unpack_bundle
-from .verify import EXIT_CODES, PENDING, REFUTED, UNVERIFIABLE, VERIFIED, check_subjects, format_report, verify_store, worst
+from .verify import (EXIT_CODES, PENDING, REFUTED, UNVERIFIABLE, VERIFIED, Report, check_subjects, format_report,
+                     verify_store, worst)
 
 
 class CliError(Exception):
@@ -338,7 +340,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         render.say(sys.stdout, None, "next: run `keyanchor upgrade` again later")
         return EXIT_CODES["pending"]
     # Celebrate only what `verify` accepts: signatures, key types and the Bitcoin block headers themselves.
-    report = verify_store(store, ots.esplora_lookup(ots.DEFAULT_EXPLORER))
+    report = _verify_online(store, ots.DEFAULT_EXPLORER)
     safe = render.quantum_safe(report)
     if safe:
         print(render.panel(safe, render.use_color(sys.stdout), render.use_unicode(sys.stdout)))
@@ -433,11 +435,16 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return _verify(args, unpack_bundle(data, tmp), os.path.basename(args.bundle))
 
 
+def _verify_online(store: Store, explorer: str) -> Report:
+    """verify_store against an explorer, with a 'please wait' line: each block is a few seconds of HTTPS."""
+    with render.waiting(sys.stderr, f"checking Bitcoin blocks at {urlsplit(explorer).hostname}"):
+        return verify_store(store, ots.esplora_lookup(explorer))
+
+
 def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
     if not store.addresses():
         raise CliError(f"{label} holds no keyanchor statements")
-    lookup: Optional[ots.BlockLookup] = None if args.offline else ots.esplora_lookup(args.explorer)
-    report = verify_store(store, lookup)
+    report = verify_store(store, None) if args.offline else _verify_online(store, args.explorer)
     subjects = check_subjects(report, args.file or [], args.ref or [], args.repo) if args.file or args.ref else []
     overall = worst(report.overall, *(s.status for s in subjects))
     if args.format == "json":

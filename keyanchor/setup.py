@@ -11,7 +11,7 @@ import sys
 import time
 from typing import Callable, List, Optional
 
-from . import __version__, ots, render
+from . import __version__, cli, ots, render
 from .cli import (DEFAULT_PQ_KEY, HANDLED_ERRORS, CliError, _home, _upgrade_all, cmd_backup, cmd_bundle,
                   cmd_countersign, cmd_init, cmd_revoke, cmd_rotate, cmd_verify)
 from .prompt import Cancelled, ask, choose, confirm
@@ -57,10 +57,17 @@ def _memory_file() -> str:
 
 
 def _remember(store_dir: str) -> None:
+    """Best effort: the note only saves typing --dir later, so an unwritable config folder must not stop the menu."""
+    folder = os.path.abspath(store_dir)
+    if _recall() == folder:
+        return
     path = _memory_file()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(os.path.abspath(store_dir) + "\n")
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(folder + "\n")
+    except OSError:
+        pass
 
 
 def _recall() -> Optional[str]:
@@ -182,6 +189,10 @@ def _header(args: argparse.Namespace, store: Store) -> None:
 
 
 def _status(args: argparse.Namespace, store: Store) -> None:
+    # Set up or signed while offline: nothing reached a calendar, so nothing would ever arrive. Send it now.
+    unstamped = [address for address, item in store.load_all().items() if item.ots is None]
+    if unstamped:
+        cli._stamp(store, unstamped)
     fetched = _upgrade_all(store, loud=False)[2]
     if fetched:
         render.say(sys.stdout, VERIFIED, f"fetched {fetched} new Bitcoin proof{'s' * (fetched != 1)}; commit .keyanchor/")
@@ -222,9 +233,16 @@ def _sign(args: argparse.Namespace, store: Store) -> None:
         if ref in ("", "-"):
             ref = ""
             break
-        if _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"):
-            break
-        render.say(sys.stdout, REFUTED, f"no tag or commit {ref!r} here, try again")
+        commit = _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        if not commit:
+            render.say(sys.stdout, REFUTED, f"no tag or commit {ref!r} here, try again")
+            continue
+        earlier = _signed_commit(store, commit)
+        if earlier:
+            render.say(sys.stdout, None, f"{ref} is already signed ({earlier[:12]})")
+            if not confirm("Sign it again?", default=False):
+                ref = ""
+        break
     files: List[str] = []
     while True:
         path = ask("File to sign", hint="Enter when done")
@@ -242,6 +260,14 @@ def _sign(args: argparse.Namespace, store: Store) -> None:
     cmd_countersign(argparse.Namespace(dir=args.dir, pq=pq, ref=[ref] if ref else None, file=files or None,
                                        repo=repo, no_stamp=False, hints=False))
     render.say(sys.stdout, None, "next: once Check my status shows it in Bitcoin, choose Make a release bundle")
+
+
+def _signed_commit(store: Store, commit: str) -> Optional[str]:
+    """Address of a valid release signature that already covers this commit, if any."""
+    for item in _valid(store):
+        if item.type == "countersign" and any(part.get("commit") == commit for part in item.statement["items"]):
+            return item.address
+    return None
 
 
 def _bundle(args: argparse.Namespace, store: Store) -> None:

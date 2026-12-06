@@ -6,6 +6,7 @@ fingerprints that `ssh-keygen -l` and GitHub's key settings display, so people c
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -13,8 +14,9 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Sequence, TextIO
+from typing import Dict, Iterator, List, Optional, Sequence, TextIO
 
+from .ots import AnchorResult
 from .verify import PENDING, REFUTED, UNVERIFIABLE, VERIFIED, Report, Subject
 
 KEY_NAMES = {
@@ -49,6 +51,12 @@ _ASCII = str.maketrans({"·": "-", "…": "...", "→": "->", "←": "<-", "✔"
 WAITING = "waiting for Bitcoin confirmation"
 NEXT_STEP = "next: run `keyanchor upgrade` in a few hours, then verify again"
 NEXT_STEP_BUNDLE = "next: this bundle predates the Bitcoin confirmation; get a newer one from the publisher"
+NOT_STAMPED = "not sent to Bitcoin yet: run `keyanchor stamp` (or Check my status in the menu)"
+
+
+def _not_yet(anchor: AnchorResult) -> str:
+    """A pending proof waits for the calendars; a missing one never reached them and will not arrive by itself."""
+    return "◷ " + NOT_STAMPED if anchor.status == "missing" else "◷ waiting, usually 1-3 hours"
 
 
 @dataclass
@@ -117,7 +125,7 @@ def rows(report: Report, subjects: Sequence[Subject] = ()) -> List[Row]:
                 row.details += _key_fields("Post-quantum key", item.statement["pq_key"])
                 row.details.append(_field("Signatures", "✔ both keys signed the link" if result.signatures == VERIFIED
                                           else "✘ " + "; ".join(result.notes)))
-                row.details.append(_field("Bitcoin proof", "◷ waiting, usually 1-3 hours" if chain.status == PENDING
+                row.details.append(_field("Bitcoin proof", _not_yet(result.anchor) if chain.status == PENDING
                                           else result.anchor.detail))
         if chain.status != PENDING:
             row.details.extend(chain.notes)
@@ -129,7 +137,7 @@ def rows(report: Report, subjects: Sequence[Subject] = ()) -> List[Row]:
         if status == VERIFIED:
             detail = f"vouched by the post-quantum key · {_block(result.anchor.height, result.anchor.time)}"
         elif status == PENDING:
-            detail = f"signature valid · {WAITING}"
+            detail = f"signature valid · {WAITING if result.anchor.status != 'missing' else NOT_STAMPED}"
         else:
             detail = "; ".join(result.notes + ([result.anchor.detail] if result.anchor.status != "anchored" else []))
         entries = [] if item.problems else item.statement["items"]
@@ -290,6 +298,21 @@ def say(stream: TextIO, status: Optional[str], message: str) -> None:
         icon = (ICONS if unicode else ASCII_ICONS)[status]
         line = f"  \033[{COLORS[status]}m{icon}\033[0m  {_accent(message)}"
     print(line if unicode else line.translate(_ASCII), file=stream)
+
+
+@contextlib.contextmanager
+def waiting(stream: TextIO, message: str) -> Iterator[None]:
+    """A dim 'please wait' line while the network is slow, erased afterwards; terminals only, never in piped output."""
+    live = stream.isatty() and os.environ.get("TERM") != "dumb"
+    if live:
+        stream.write(style(stream, "2", f"     {message} {'…' if use_unicode(stream) else '...'}"))
+        stream.flush()
+    try:
+        yield
+    finally:
+        if live:
+            stream.write("\r\033[K")
+            stream.flush()
 
 
 _SGR = re.compile(r"\x1b\[[0-9;]*m")

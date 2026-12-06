@@ -494,6 +494,53 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn("Start?", out)
         self.assertFalse(os.path.exists(os.path.join(elsewhere, ".keyanchor")))
 
+    def test_menu_opens_when_the_config_folder_cannot_be_written(self):
+        self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        home = self._home_with_pq()
+        open(os.path.join(home, ".config"), "w").close()  # a file where the folder should be: nothing can go there
+        code, out = self._setup("7\n", home)
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 statement", out)  # the menu, not a crash about the remembered folder
+
+    def test_status_sends_what_never_reached_a_calendar(self):
+        # Set up offline: before the fix the menu said "waiting, usually 1-3 hours" forever, with no way to stamp.
+        address = self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        code, out = self.run_cli("verify", "--offline")
+        self.assertIn("not sent to Bitcoin yet", out)
+        self.assertNotIn("usually 1-3 hours", out)
+        home = self._home_with_pq()
+        sent = []
+
+        def calendars(store, addresses):  # what a calendar hands back: a pending promise
+            sent.extend(addresses)
+            for a in addresses:
+                ts = ots.Timestamp(bytes.fromhex(a))
+                ts.attestations.append(ots.Attestation.pending("https://a.pool.opentimestamps.org"))
+                store.write_ots(a, ots.write_detached(ts))
+            return 0
+
+        env = {"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config")}
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdin", io.StringIO("1\n7\n")), \
+                mock.patch.object(cli, "_stamp", calendars):
+            code, out = self.run_cli("setup")
+        self.assertEqual(sent, [address])
+        self.assertIn("waiting, usually 1-3 hours", out)  # now it really is waiting
+
+    def test_signing_a_signed_tag_again_asks_first(self):
+        repo = self.tmp.name  # the project around the store: where the menu looks for tags
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        git(repo, "tag", "v1")
+        self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        self.new_statement("countersign", "--pq", self.pq1, "--ref", "v1", "--repo", repo)
+        before = len(self.store.addresses())
+        code, out = self._setup("2\n\n\n\n7\n", self._home_with_pq())  # sign, tag v1, "again?" No, no files, quit
+        self.assertEqual(code, 0, out)
+        self.assertIn("v1 is already signed", out)
+        self.assertIn("nothing to sign", out)
+        self.assertEqual(len(self.store.addresses()), before)
+
     def test_setup_onboards_a_new_user_step_by_step(self):
         home = self._home_with_pq()
         with open(self.classical + ".pub") as fh:

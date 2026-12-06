@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from unittest import mock
 
 from keyanchor import ots
 from keyanchor.canon import CanonError, canonical, parse_canonical
@@ -140,6 +141,21 @@ class OtsTest(unittest.TestCase):
         ts = ots.Timestamp(DIGEST)
         ts.attestations.append(ots.Attestation.pending("https://a.pool.opentimestamps.org"))
         self.assertEqual(ots.check_anchor(ts, lambda h: (b"", 0)).status, "pending")
+
+    def test_explorer_is_asked_once_per_block(self):
+        # Calendars often anchor the same proof in the same block twice; each HTTPS round trip costs ~1 s.
+        root = "11" * 32
+        answers = {"/block-height/42": "ab" * 32, "/block/" + "ab" * 32: '{"merkle_root": "%s", "timestamp": 7}' % root}
+        asked = []
+
+        def fake_http(method, url, body=None, accept=""):
+            asked.append(url)
+            return next(v for k, v in answers.items() if url.endswith(k)).encode()
+
+        with mock.patch.object(ots, "_http", fake_http):
+            lookup = ots.esplora_lookup("https://explorer.example/api")
+            self.assertEqual([lookup(42), lookup(42)], [(bytes.fromhex(root)[::-1], 7)] * 2)
+        self.assertEqual(len(asked), 2)  # block hash + header once, not again for the second attestation
 
 
 if __name__ == "__main__":

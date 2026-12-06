@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 from dataclasses import dataclass
-from typing import Callable, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 HEADER_MAGIC = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94"
 FILE_VERSION = 1
@@ -350,12 +350,17 @@ def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = C
 
 
 def esplora_lookup(base: str = DEFAULT_EXPLORER) -> BlockLookup:
+    seen: Dict[int, Tuple[bytes, int]] = {}  # one proof often has several attestations for the same block
+
     def lookup(height: int) -> Tuple[bytes, int]:
+        if height in seen:
+            return seen[height]
         block_hash = (_http("GET", f"{base}/block-height/{height}", accept="text/plain") or b"").decode().strip()
         if not re.fullmatch(r"[0-9a-f]{64}", block_hash):
             raise OtsError(f"explorer returned no block hash for height {height}")
         block = json.loads((_http("GET", f"{base}/block/{block_hash}", accept="application/json") or b"{}").decode())
-        return bytes.fromhex(block["merkle_root"])[::-1], int(block["timestamp"])
+        seen[height] = (bytes.fromhex(block["merkle_root"])[::-1], int(block["timestamp"]))
+        return seen[height]
 
     return lookup
 
