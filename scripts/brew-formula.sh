@@ -25,6 +25,7 @@ class Keyanchor < Formula
       export PYTHONPATH="#{libexec}\${PYTHONPATH:+:\$PYTHONPATH}"
       exec "#{Formula["python@3.13"].opt_bin}/python3.13" -m keyanchor "\$@"
     SH
+    chmod 0755, bin/"keyanchor"  # Pathname#write creates 0644; completions below run it
     bin.install_symlink bin/"keyanchor" => "ka"  # short name, same program
     # Tab completion for both names (bash loads per command name; fish too).
     (bash_completion/"keyanchor").write Utils.safe_popen_read(bin/"keyanchor", "completions", "bash")
