@@ -23,7 +23,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" alt="Python 3.9+">
   <img src="https://img.shields.io/badge/python%20deps-0-brightgreen.svg" alt="No Python package dependencies">
-  <a href="#install"><img src="https://img.shields.io/badge/brew-JustaRsearchGuy%2Ftap%2Fka-orange.svg" alt="Homebrew: brew install JustaRsearchGuy/tap/ka"></a>
+  <a href="https://github.com/JustaRsearchGuy/homebrew-tap"><img src="https://img.shields.io/badge/brew-JustaRsearchGuy%2Ftap%2Fkeyanchor-orange.svg" alt="Homebrew: brew install JustaRsearchGuy/tap/keyanchor"></a>
 </p>
 
 keyanchor makes your current SSH key (Ed25519, the one GitHub knows) sign a statement naming a hybrid
@@ -56,7 +56,7 @@ the earliest anchored binding, and from then on only your post-quantum key.
 ## Install
 
 ```sh
-brew install JustaRsearchGuy/tap/keyanchor      # or the short name: JustaRsearchGuy/tap/ka
+brew install JustaRsearchGuy/tap/keyanchor      # also installs the short name: ka
 brew install openssh && brew unlink openssh    # OpenSSH 10.6, next to the system one
 ```
 

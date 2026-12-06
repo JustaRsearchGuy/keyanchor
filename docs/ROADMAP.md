@@ -12,8 +12,8 @@ signing key.
 | 4 | Readable `verify`, ✅/❌ GitHub Action with a job summary | ✅ |
 | 4b | Release bundles: verify a download without the repository | ✅ |
 | 4c | Guided setup and menu (`keyanchor` / `ka`), shell completions | ✅ |
-| 5 | First real-world anchors and a 0.1.0 release | 🚧 first anchor in block 978,942 |
-| 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/ka` | 🚧 ready, ships with 0.1.0 |
+| 5 | First real-world anchors and a 0.1.0 release | ✅ binding in block 978,942, v0.1.0 countersigned in block 978,999 |
+| 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/keyanchor` | ✅ shipped with 0.1.0 |
 | 7 | An independent second implementation that passes the same verdicts | ⏳ |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand |

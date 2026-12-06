@@ -10,9 +10,9 @@ The keyanchor countersignature below covers the tagged Git tree. PyPI build prov
    environment `pypi`. No token is created or stored anywhere.
 3. **GitHub environment `pypi`** (repository Settings → Environments → New environment), with yourself as
    *required reviewer*: every upload then waits for your click.
-4. **Homebrew tap**: an empty public repository `JustaRsearchGuy/homebrew-tap`, with the alias
-   `Aliases/ka` → `../Formula/keyanchor.rb` (`mkdir Aliases && ln -s ../Formula/keyanchor.rb Aliases/ka`),
-   so `brew install JustaRsearchGuy/tap/ka` installs the same formula.
+4. **Homebrew tap**: a public repository `JustaRsearchGuy/homebrew-tap` holding `Formula/keyanchor.rb`.
+   Install with the full name `JustaRsearchGuy/tap/keyanchor`: Homebrew asks users to trust third-party
+   formulae by their canonical name, so an alias such as `tap/ka` fails on a first install.
 
 ## Each release
 
