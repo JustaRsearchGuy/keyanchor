@@ -1,0 +1,63 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+        python: ["3.9", "3.14"]
+        exclude:
+          # actions/python-versions has no 3.9 build for macOS arm64 (macos-15 is arm64). Linux covers 3.9.
+          - os: macos-15
+            python: "3.9"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Runner images ship OpenSSH without post-quantum signatures; build ssh-keygen from the pinned release.
+      - name: Build OpenSSH ssh-keygen
+        run: bash scripts/build-openssh.sh "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Test
+        run: python -m unittest discover -s tests -t . -v
+      - name: Build and install the package
+        run: |
+          python -m pip wheel . --no-deps -w dist
+          python -m pip install dist/*.whl
+          keyanchor --version
+          ka --version
+
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make a throwaway store (unstamped, so the verdict is pending)
+        run: |
+          export PATH="$(bash scripts/build-openssh.sh "$RUNNER_TEMP"):$PATH"
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/c"
+          ssh-keygen -q -t mldsa44-ed25519 -N '' -f "$RUNNER_TEMP/p"
+          echo demo > demo.txt
+          bin/keyanchor init --classical "$RUNNER_TEMP/c" --pq "$RUNNER_TEMP/p" --no-stamp
+          bin/keyanchor countersign --pq "$RUNNER_TEMP/p" --file demo.txt --no-stamp
+      - uses: ./
+        id: keyanchor
+        with:
+          files: demo.txt
+      - name: Pending must pass with a warning
+        run: test "${{ steps.keyanchor.outputs.status }}" = pending

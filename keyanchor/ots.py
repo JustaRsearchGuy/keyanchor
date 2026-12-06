@@ -1,0 +1,394 @@
+"""OpenTimestamps proofs, stdlib only: parse, serialize, stamp, upgrade, verify against Bitcoin.
+
+Format follows python-opentimestamps (detached `.ots` files, SHA-256 file digest). A fresh stamp holds only
+calendar promises (pending attestations); `upgrade` must run hours later to fetch the Bitcoin path, or the
+proof dies with the calendar.
+"""
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+from dataclasses import dataclass
+from typing import Callable, Iterator, List, Optional, Sequence, Tuple
+
+HEADER_MAGIC = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94"
+FILE_VERSION = 1
+TAG_PENDING = bytes.fromhex("83dfe30d2ef90c8e")
+TAG_BITCOIN = bytes.fromhex("0588960d73d71901")
+
+OP_SHA1 = 0x02
+OP_RIPEMD160 = 0x03
+OP_SHA256 = 0x08
+OP_KECCAK256 = 0x67
+OP_APPEND = 0xF0
+OP_PREPEND = 0xF1
+OP_REVERSE = 0xF2
+OP_HEXLIFY = 0xF3
+BINARY_OPS = frozenset({OP_APPEND, OP_PREPEND})
+UNARY_OPS = frozenset({OP_SHA1, OP_RIPEMD160, OP_SHA256, OP_KECCAK256, OP_REVERSE, OP_HEXLIFY})
+
+MAX_MSG = 4096
+MAX_PAYLOAD = 8192
+MAX_DEPTH = 256
+MAX_RESPONSE = 1 << 20
+
+DEFAULT_CALENDARS: Tuple[str, ...] = (
+    "https://a.pool.opentimestamps.org",
+    "https://b.pool.opentimestamps.org",
+    "https://a.pool.eternitywall.com",
+    "https://ots.btc.catallaxy.com",
+)
+# Pending attestations name backend calendars (e.g. bob.btc.calendar.opentimestamps.org), not the pool
+# URLs above; upgrade only contacts hosts matching these patterns (same set as the official client).
+CALENDAR_HOST_PATTERNS: Tuple[str, ...] = (
+    "*.calendar.opentimestamps.org",
+    "*.calendar.eternitywall.com",
+    "*.calendar.catallaxy.com",
+)
+DEFAULT_EXPLORER = "https://blockstream.info/api"
+USER_AGENT = "keyanchor/0.1"
+_URI_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._\-/]*)?$")
+
+Op = Tuple[int, Optional[bytes]]
+Post = Callable[[str, bytes], Optional[bytes]]
+Get = Callable[[str], Optional[bytes]]
+BlockLookup = Callable[[int], Tuple[bytes, int]]
+
+
+class OtsError(Exception):
+    pass
+
+
+class Reader:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.pos = 0
+
+    def byte(self) -> int:
+        if self.pos >= len(self.data):
+            raise OtsError("truncated proof")
+        value = self.data[self.pos]
+        self.pos += 1
+        return value
+
+    def take(self, n: int) -> bytes:
+        if self.pos + n > len(self.data):
+            raise OtsError("truncated proof")
+        value = self.data[self.pos : self.pos + n]
+        self.pos += n
+        return value
+
+    def varuint(self) -> int:
+        value = 0
+        shift = 0
+        while True:
+            b = self.byte()
+            value |= (b & 0x7F) << shift
+            if not b & 0x80:
+                return value
+            shift += 7
+            if shift > 63:
+                raise OtsError("varuint too long")
+
+    def varbytes(self, max_len: int) -> bytes:
+        n = self.varuint()
+        if n > max_len:
+            raise OtsError(f"field longer than {max_len} bytes")
+        return self.take(n)
+
+    def at_end(self) -> bool:
+        return self.pos == len(self.data)
+
+
+def varuint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def varbytes(b: bytes) -> bytes:
+    return varuint(len(b)) + b
+
+
+def apply_op(op: Op, msg: bytes) -> bytes:
+    tag, arg = op
+    if tag == OP_SHA256:
+        result = hashlib.sha256(msg).digest()
+    elif tag == OP_SHA1:
+        result = hashlib.sha1(msg).digest()
+    elif tag == OP_RIPEMD160:
+        try:
+            result = hashlib.new("ripemd160", msg).digest()
+        except ValueError as exc:
+            raise OtsError("ripemd160 unavailable in this Python build") from exc
+    elif tag == OP_KECCAK256:
+        raise OtsError("keccak256 operations are not supported")
+    elif tag == OP_APPEND:
+        result = msg + (arg or b"")
+    elif tag == OP_PREPEND:
+        result = (arg or b"") + msg
+    elif tag == OP_REVERSE:
+        result = msg[::-1]
+    elif tag == OP_HEXLIFY:
+        result = msg.hex().encode("ascii")
+    else:
+        raise OtsError(f"unknown operation 0x{tag:02x}")
+    if len(result) > MAX_MSG:
+        raise OtsError("operation result too long")
+    return result
+
+
+@dataclass(frozen=True)
+class Attestation:
+    tag: bytes
+    payload: bytes
+
+    @staticmethod
+    def pending(uri: str) -> "Attestation":
+        return Attestation(TAG_PENDING, varbytes(uri.encode("ascii")))
+
+    @staticmethod
+    def bitcoin(height: int) -> "Attestation":
+        return Attestation(TAG_BITCOIN, varuint(height))
+
+    def uri(self) -> str:
+        uri = Reader(self.payload).varbytes(1000).decode("ascii", "replace")
+        if not _URI_RE.match(uri):
+            raise OtsError(f"calendar URI not allowed: {uri!r}")
+        return uri
+
+    def height(self) -> int:
+        return Reader(self.payload).varuint()
+
+
+class Timestamp:
+    def __init__(self, msg: bytes) -> None:
+        self.msg = msg
+        self.attestations: List[Attestation] = []
+        self.ops: List[Tuple[Op, "Timestamp"]] = []
+
+    def add_op(self, op: Op) -> "Timestamp":
+        for existing, child in self.ops:
+            if existing == op:
+                return child
+        child = Timestamp(apply_op(op, self.msg))
+        self.ops.append((op, child))
+        return child
+
+    def merge(self, other: "Timestamp") -> None:
+        if other.msg != self.msg:
+            raise OtsError("cannot merge timestamps for different messages")
+        for attestation in other.attestations:
+            if attestation not in self.attestations:
+                self.attestations.append(attestation)
+        for op, child in other.ops:
+            self.add_op(op).merge(child)
+
+    def walk(self) -> Iterator["Timestamp"]:
+        yield self
+        for _, child in self.ops:
+            yield from child.walk()
+
+    def all_attestations(self) -> Iterator[Tuple[bytes, Attestation]]:
+        for node in self.walk():
+            for attestation in node.attestations:
+                yield node.msg, attestation
+
+
+def read_timestamp(reader: Reader, msg: bytes, depth: int = 0) -> Timestamp:
+    if depth > MAX_DEPTH:
+        raise OtsError("proof nested too deeply")
+    ts = Timestamp(msg)
+
+    def item(tag: int) -> None:
+        if tag == 0x00:
+            ts.attestations.append(Attestation(reader.take(8), reader.varbytes(MAX_PAYLOAD)))
+            return
+        if tag in BINARY_OPS:
+            op: Op = (tag, reader.varbytes(MAX_MSG))
+        elif tag in UNARY_OPS:
+            op = (tag, None)
+        else:
+            raise OtsError(f"unknown operation 0x{tag:02x}")
+        ts.ops.append((op, read_timestamp(reader, apply_op(op, msg), depth + 1)))
+
+    tag = reader.byte()
+    while tag == 0xFF:
+        item(reader.byte())
+        tag = reader.byte()
+    item(tag)
+    return ts
+
+
+def write_timestamp(ts: Timestamp) -> bytes:
+    items = [b"\x00" + a.tag + varbytes(a.payload) for a in sorted(ts.attestations, key=lambda a: (a.tag, a.payload))]
+    for (tag, arg), child in ts.ops:
+        encoded_arg = varbytes(arg or b"") if tag in BINARY_OPS else b""
+        items.append(bytes([tag]) + encoded_arg + write_timestamp(child))
+    if not items:
+        raise OtsError("timestamp has no attestations or operations")
+    return b"".join(b"\xff" + item for item in items[:-1]) + items[-1]
+
+
+def write_detached(ts: Timestamp) -> bytes:
+    if len(ts.msg) != 32:
+        raise OtsError("detached proofs cover a 32-byte SHA-256 digest")
+    return HEADER_MAGIC + varuint(FILE_VERSION) + bytes([OP_SHA256]) + ts.msg + write_timestamp(ts)
+
+
+def read_detached(data: bytes) -> Timestamp:
+    reader = Reader(data)
+    if reader.take(len(HEADER_MAGIC)) != HEADER_MAGIC:
+        raise OtsError("not an OpenTimestamps proof")
+    if reader.varuint() != FILE_VERSION:
+        raise OtsError("unsupported proof version")
+    if reader.byte() != OP_SHA256:
+        raise OtsError("only SHA-256 file digests are supported")
+    ts = read_timestamp(reader, reader.take(32))
+    if not reader.at_end():
+        raise OtsError("trailing bytes after proof")
+    return ts
+
+
+def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "application/vnd.opentimestamps.v1") -> Optional[bytes]:
+    parts = urlsplit(url)
+    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    if parts.scheme != "https" and not local:
+        raise OtsError(f"refusing non-HTTPS URL {url}")
+    request = urllib.request.Request(url, data=body, method=method, headers={"Accept": accept, "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            data = response.read(MAX_RESPONSE + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise OtsError(f"{url}: HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise OtsError(f"{url}: {exc}") from exc
+    if len(data) > MAX_RESPONSE:
+        raise OtsError(f"{url}: response too large")
+    return data
+
+
+def http_post(url: str, body: bytes) -> Optional[bytes]:
+    return _http("POST", url, body)
+
+
+def http_get(url: str) -> Optional[bytes]:
+    return _http("GET", url)
+
+
+def stamp(digest: bytes, calendars: Sequence[str] = DEFAULT_CALENDARS, post: Post = http_post, min_ok: int = 2) -> Tuple[Timestamp, List[str]]:
+    """Submit a blinded commitment to calendars. Returns the proof and per-calendar errors."""
+    root = Timestamp(digest)
+    commitment = root.add_op((OP_APPEND, os.urandom(16))).add_op((OP_SHA256, None))
+    errors: List[str] = []
+    ok = 0
+    for calendar in calendars:
+        url = calendar.rstrip("/")
+        try:
+            body = post(url + "/digest", commitment.msg)
+            if not body:
+                raise OtsError("empty response")
+            reader = Reader(body)
+            answer = read_timestamp(reader, commitment.msg)
+            if not reader.at_end():
+                raise OtsError("trailing bytes in calendar response")
+            commitment.merge(answer)
+            ok += 1
+        except OtsError as exc:
+            errors.append(f"{url}: {exc}")
+    if ok < min_ok:
+        raise OtsError(f"only {ok} calendar(s) answered, need {min_ok}: " + "; ".join(errors))
+    return root, errors
+
+
+def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = CALENDAR_HOST_PATTERNS) -> Tuple[int, List[str]]:
+    """Replace pending attestations with complete Bitcoin paths where calendars have them.
+
+    Returns (upgraded count, per-calendar errors). One unreachable or misbehaving calendar never blocks
+    the others: proofs usually carry several pending attestations.
+    """
+    upgraded = 0
+    errors: List[str] = []
+    for node in list(ts.walk()):
+        for attestation in list(node.attestations):
+            if attestation.tag != TAG_PENDING:
+                continue
+            try:
+                uri = attestation.uri().rstrip("/")
+                host = urlsplit(uri).hostname or ""
+                if not any(fnmatch.fnmatchcase(host, pattern) for pattern in allowed_hosts):
+                    raise OtsError(f"calendar not in allow-list: {uri}")
+                body = get(f"{uri}/timestamp/{node.msg.hex()}")
+                if body is None:
+                    continue
+                reader = Reader(body)
+                answer = read_timestamp(reader, node.msg)
+                if not reader.at_end():
+                    raise OtsError(f"{uri}: trailing bytes in calendar response")
+            except OtsError as exc:
+                errors.append(str(exc))
+                continue
+            if any(a.tag == TAG_BITCOIN for _, a in answer.all_attestations()):
+                node.merge(answer)
+                node.attestations.remove(attestation)
+                upgraded += 1
+    return upgraded, errors
+
+
+def esplora_lookup(base: str = DEFAULT_EXPLORER) -> BlockLookup:
+    def lookup(height: int) -> Tuple[bytes, int]:
+        block_hash = (_http("GET", f"{base}/block-height/{height}", accept="text/plain") or b"").decode().strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", block_hash):
+            raise OtsError(f"explorer returned no block hash for height {height}")
+        block = json.loads((_http("GET", f"{base}/block/{block_hash}", accept="application/json") or b"{}").decode())
+        return bytes.fromhex(block["merkle_root"])[::-1], int(block["timestamp"])
+
+    return lookup
+
+
+@dataclass
+class AnchorResult:
+    status: str  # anchored | pending | missing | refuted | unverifiable
+    time: Optional[int] = None  # block header time: display only, not monotonic across blocks
+    height: Optional[int] = None  # block height: the only sound order between anchors
+    detail: str = ""
+
+
+def check_anchor(ts: Timestamp, lookup: Optional[BlockLookup]) -> AnchorResult:
+    """Earliest Bitcoin block proven for the digest. lookup=None means offline."""
+    bitcoin = [(msg, a.height()) for msg, a in ts.all_attestations() if a.tag == TAG_BITCOIN]
+    pending = [a for _, a in ts.all_attestations() if a.tag == TAG_PENDING]
+    if not bitcoin:
+        if pending:
+            return AnchorResult("pending", detail="calendar promise only; run `keyanchor upgrade`")
+        return AnchorResult("missing", detail="no attestations")
+    if lookup is None:
+        heights = ", ".join(str(h) for _, h in bitcoin)
+        return AnchorResult("unverifiable", detail=f"offline; Bitcoin block(s) {heights} not checked")
+    blocks: List[Tuple[int, int]] = []
+    for msg, height in bitcoin:
+        if len(msg) != 32:
+            return AnchorResult("refuted", detail=f"block {height}: attested message is not 32 bytes")
+        try:
+            merkle_root, block_time = lookup(height)
+        except (OtsError, KeyError, ValueError) as exc:
+            return AnchorResult("unverifiable", detail=f"block {height}: {exc}")
+        if merkle_root != msg:
+            return AnchorResult("refuted", detail=f"block {height}: merkle root mismatch")
+        blocks.append((height, block_time))
+    height, block_time = min(blocks)
+    return AnchorResult("anchored", time=block_time, height=height, detail=f"Bitcoin block {height}")

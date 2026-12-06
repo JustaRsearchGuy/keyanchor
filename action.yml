@@ -1,0 +1,45 @@
+name: keyanchor verify
+description: Verify a repository's keyanchor store (post-quantum key chain anchored in Bitcoin) and show the result as a check and job summary.
+author: JustaRsearchGuy
+branding:
+  icon: anchor
+  color: green
+
+inputs:
+  dir:
+    description: Store directory.
+    default: .keyanchor
+  refs:
+    description: Git refs whose tree must be covered by a valid countersignature, one per line (e.g. HEAD).
+    default: ""
+  files:
+    description: Files that must be covered by a valid countersignature, one per line.
+    default: ""
+  explorer:
+    description: Esplora API used to read Bitcoin block headers.
+    default: https://blockstream.info/api
+  fail-on-pending:
+    description: Fail while proofs still wait for Bitcoin (normal for a few hours after stamping).
+    default: "false"
+
+outputs:
+  status:
+    description: verified, pending, unverifiable or refuted.
+    value: ${{ steps.verify.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build post-quantum ssh-keygen
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/scripts/build-openssh.sh" "$RUNNER_TEMP" >> "$GITHUB_PATH"
+    - name: Verify
+      id: verify
+      shell: bash
+      env:
+        KA_DIR: ${{ inputs.dir }}
+        KA_REFS: ${{ inputs.refs }}
+        KA_FILES: ${{ inputs.files }}
+        KA_EXPLORER: ${{ inputs.explorer }}
+        KA_FAIL_ON_PENDING: ${{ inputs.fail-on-pending }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-verify.sh"

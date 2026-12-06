@@ -1,0 +1,108 @@
+# Roadmap
+
+One rule guides every item: **Bitcoin decides who was first.** Anything else may add evidence, never
+replace it, because only Bitcoin's history cannot be rewritten by whoever runs a server or holds a
+signing key.
+
+| # | Step | Status |
+|:-:|---|:-:|
+| 1 | Bind a classical SSH key to a post-quantum key, anchored in Bitcoin | ✅ |
+| 2 | Countersign git trees and release files with SHA-256, never SHA-1 | ✅ |
+| 3 | Rotation and revocation of post-quantum keys | ✅ |
+| 4 | Readable `verify`, ✅/❌ GitHub Action with a job summary | ✅ |
+| 4b | Release bundles: verify a download without the repository | ✅ |
+| 4c | Guided setup and menu (`keyanchor` / `ka`), shell completions | ✅ |
+| 5 | First real-world anchors and a 0.1.0 release | 🚧 first anchor in block 978,942 |
+| 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/ka` | 🚧 ready, ships with 0.1.0 |
+| 7 | An independent second implementation that passes the same verdicts | ⏳ |
+| 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ |
+| 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand |
+| 10 | Post-quantum key on a hardware device, moved there with *Replace my key* | 👀 waiting for hardware + OpenSSH |
+| 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | 📋 planned for 0.2.0 |
+| 12 | keyanchor for Mac: a small app to see, back up, replace and revoke your keys | 💡 on demand |
+| 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | 📋 planned for 0.2.0 |
+| 14 | Two independent block explorers must agree before an anchor counts as verified | 📋 planned for 0.2.0 |
+
+## 9. Post-quantum time server (optional, extra evidence)
+
+Some organisations want a timestamp from a named authority next to the Bitcoin anchor, and want it
+instantly instead of after a few hours. keyanchor would accept one from **any server the user picks** that
+speaks the standards: RFC 3161 time-stamp tokens signed with ML-DSA as specified in RFC 9882.
+
+- Shown as extra evidence ("also timestamped by … at …"), never used to decide which binding was first:
+  a time server can backdate, Bitcoin cannot.
+- Only post-quantum signed tokens count. Classical RSA or ECDSA time-stamps become forgeable on the same
+  day as the keys keyanchor protects.
+- keyanchor itself will not run a public time server: verifiers would have to trust its operator, which
+  is weaker evidence than Bitcoin.
+
+Public post-quantum time-stamp authorities are still rare; this item starts when a user needs it and a
+trustworthy provider exists.
+
+## 10. Post-quantum key on a hardware device
+
+Today the post-quantum key is a passphrase-protected file (`~/.ssh/id_mldsa44_ed25519`), backed up in a
+password manager. That is acceptable because it signs rarely: the binding, rotations and releases.
+
+No device can hold OpenSSH's `ssh-mldsa44-ed25519` key yet (December 2026):
+
+| Device | Status |
+|---|---|
+| YubiKey 6 (public beta) | ML-DSA for PIV certificates; OpenSSH cannot use it for SSH keys yet. Older YubiKeys cannot be updated |
+| Apple Secure Enclave (macOS/iOS 26) | ML-DSA-65/87 only; no ML-DSA-44 and no Ed25519, so not this hybrid key |
+| Nitrokey 3, SoloKeys Solo 2 | no OpenSSH `ssh-mldsa44-ed25519` support yet |
+
+When a device and OpenSSH support meet, nothing in keyanchor's format has to change: *Replace my key*
+(`keyanchor rotate`) hands the identity from the file key to the hardware key, anchored in Bitcoin like
+every other step. A home-built firmware is not planned: a signing device without side-channel hardening
+would be weaker than the passphrase-protected file it replaces.
+
+## 11. Passwordless unlock on macOS
+
+The post-quantum key stays an OpenSSH key file, encrypted with a long random passphrase nobody types:
+
+- At key creation the passphrase is encrypted to a Secure Enclave key (CryptoKit
+  `SecureEnclave.P256.KeyAgreement`: ECDH with a one-off key, HKDF, AES-GCM). The Secure Enclave key
+  requires user presence (`.userPresence`: Touch ID, Apple Watch or the login password) and never leaves
+  the Mac. P-256 is classical, which is fine here: the wrapped passphrase never leaves the Mac and is never
+  published, so there is nothing for a future quantum attacker to collect; what is published stays
+  post-quantum signed and Bitcoin-anchored.
+- To sign, keyanchor calls `ssh-keygen -Y sign` as today, with `SSH_ASKPASS_REQUIRE=force` and a small
+  Swift helper as `SSH_ASKPASS`. The helper asks for presence, decrypts the passphrase and hands it to
+  `ssh-keygen`, which signs and exits. No `ssh-agent`, so no decrypted key stays in memory.
+- Only Apple frameworks and OpenSSH do cryptography; no Apple developer account or Keychain entitlement
+  is needed. Homebrew builds the helper; other installs keep the passphrase prompt.
+- The Secure Enclave key dies with the Mac, so setup still saves the key file and passphrase once in a
+  password manager.
+
+## 12. keyanchor for Mac
+
+A small app, perhaps a menu-bar icon, on top of the item-11 helper: your identity and keys at a glance
+(✔ in Bitcoin, ◷ waiting), and backup, *Replace my key* and *Revoke* as buttons behind Touch ID. Same files
+and same commands underneath, so the command line keeps working.
+
+It stays small on purpose: password managers will hold post-quantum keys too, so this app only does what
+is specific to keyanchor. Hardware keys are supported once they exist (item 10); keyanchor does not make
+its own. Starts when users ask for it; a signed, notarised Mac app also needs an Apple developer account.
+
+## 13. Automatic Bitcoin proofs
+
+A fresh timestamp is only a calendar's promise until `keyanchor upgrade` stores the Bitcoin proof, and
+people forget to come back after a few hours. A scheduled mode of the GitHub Action will run the upgrade,
+and when a proof is complete open a pull request with the updated `.keyanchor/` files to review and merge.
+
+## 14. Two block explorers
+
+`verify` asks one block explorer (default blockstream.info) for the block headers behind each anchor; a
+lying explorer could mislead it. It will ask two independent ones (for example blockstream.info and
+mempool.space) and count an anchor only when both return the same Merkle root. Pointing `--explorer` at
+your own Bitcoin node stays the strongest option.
+
+## Not planned
+
+| Idea | Why not |
+|---|---|
+| Ethereum (or another proof-of-stake chain) instead of Bitcoin | its history is finalised by validator signatures, which quantum computers will break; it also costs fees |
+| Classical (RSA/ECDSA) time-stamp authorities as an anchor | their signatures are forgeable after Q-Day, so they could be backdated |
+| A keyanchor-run public time server | verifiers would have to trust the operator; an always-on service for a solo maintainer |
+| `curl … \| sh` installer | a security tool should not teach piping scripts from the internet into a shell; use Homebrew or pipx |
