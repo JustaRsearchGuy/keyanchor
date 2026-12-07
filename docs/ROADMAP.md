@@ -17,9 +17,9 @@ signing key.
 | 7 | An independent second implementation that passes the same verdicts | ✅ 0.3.0: the JavaScript verifier (`js/`), written from the spec, passes all 33 test vectors; implementations by other authors welcome | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ✅ 0.3.0: [check page](https://justarsearchguy.github.io/keyanchor/) for `owner/repo` or a dropped file | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
-| 10 | Post-quantum key in hardware: `keyanchor-mac` keeps an `ssh-mldsa87-p384` key in the Mac's Secure Enclave with its own signer (Touch ID and a notification for every use, no other app needed); any SSH agent that holds a supported key works too, and other tools can use keyanchor's key through the standard agent protocol; later security keys; moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
+| 10 | Post-quantum key in hardware: `keyanchor-mac` keeps an `ssh-mldsa87-p384` key in the Mac's Secure Enclave with its own signer (Touch ID and a notification for every use, the prompt names the app that asks, no other app needed); any SSH agent that holds a supported key works too, and other tools can use keyanchor's key through the standard agent protocol; security keys for Macs without a Secure Enclave and for Linux, once devices hold the key type; moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | ✅ 0.2.0: `keyanchor unlock on` | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
-| 12 | keyanchor for Mac (`keyanchor-mac`, a standalone Homebrew cask): a small app combining 10, 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications, the hardware key signer), on top of the same CLI | 💡 starts with the OpenSSH release of `ssh-mldsa87-p384` | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
+| 12 | keyanchor for Mac (`keyanchor-mac`, a standalone Homebrew cask): a small app combining 10, 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications, the hardware key signer, one-click setup of `ssh`, git signing and shells for the shared key), on top of the same CLI | 💡 starts with the OpenSSH release of `ssh-mldsa87-p384` | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | ✅ 0.2.0: the Action's `mode: upgrade` | [#4](https://github.com/JustaRsearchGuy/keyanchor/issues/4) |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | ✅ 0.2.0: blockstream.info and mempool.space by default | [#5](https://github.com/JustaRsearchGuy/keyanchor/issues/5) |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | ✅ 0.2.0: `verify --offline` | [#1](https://github.com/JustaRsearchGuy/keyanchor/issues/1) |
@@ -55,9 +55,11 @@ with the hardware key (10), once OpenSSH releases `ssh-mldsa87-p384`.
 | Post-quantum key | ✔ `mldsa44-ed25519`, a passphrase-protected file | ✔ also `ssh-mldsa87-p384` inside the Secure Enclave (10) |
 | Touch ID / Apple Watch | ✔ unlocks the key file's passphrase (11) | ✔ per signature with the key in the chip (10); quantum-safe lock (27) |
 | Notification on every key use | ✘ | ✔ `keyanchor-mac` (10, 12) |
+| Shows which app asks for a signature | ✘ | ✔ named in the Touch ID prompt (10) |
 | Security keys (YubiKey and others) | ✔ as the classical key (`sk-` keys) | ✔ the post-quantum key too, once devices support it (10) |
 | Keys held by other apps | ✔ any SSH agent | ✔ |
 | Lets other tools use its key (`ssh`, git signing) | ✘ | ✔ optional, standard agent protocol (10) |
+| Sets up `ssh`, git signing and shells for the key | ✘ | ✔ one click in `keyanchor-mac` (12) |
 | Bitcoin decides who was first | ✔ | ✔ |
 | Replace and revoke keys, with proof | ✔ | ✔ also onto the chip key (10) |
 | Release and git-history signatures | ✔ `countersign` | ✔ |
@@ -105,10 +107,15 @@ as reported with an end-to-end `ssh-keygen -Y sign` test in a public community r
 confirmed by Apple).
 
 **How keyanchor does it, on its own.** `keyanchor-mac` (item 12) brings a small signer: it holds both halves
-of the key in the Secure Enclave and asks for Touch ID once per signature. By default it starts only while
-keyanchor signs (binding, rotation, release countersignatures) and exits afterwards. `ssh-keygen` still
-makes every signature through it, so keyanchor keeps no cryptography of its own, and the private key never
-leaves the chip. No other app is needed.
+of the key in the Secure Enclave and asks for Touch ID once per signature. The prompt names the program that
+asks ("*git* wants to sign with your keyanchor key"), so a program you did not start cannot get a signature
+unnoticed, and every use also shows a notification. By default it starts only while keyanchor signs
+(binding, rotation, release countersignatures) and exits afterwards. `ssh-keygen` still makes every
+signature through it, so keyanchor keeps no cryptography of its own, and the private key never leaves the
+chip. No other app is needed.
+
+Macs without a Secure Enclave, and Linux, use a security key instead, once a device holds
+`ssh-mldsa87-p384` or `ssh-mldsa44-ed25519` (table above): the same agent path, nothing keyanchor-specific.
 
 **Third parties, both ways, nothing vendor-specific:**
 
@@ -116,7 +123,9 @@ leaves the chip. No other app is needed.
   key's agent): point `--pq key.pub` at the public key and the agent's socket at `SSH_AUTH_SOCK`.
 - Other tools can use the key held by `keyanchor-mac` the same way, if you switch that on: the signer then
   keeps running and speaks the standard SSH agent protocol, so anything that signs through an SSH agent
-  (git commit signing, `ssh`, `ssh-keygen -Y`) can use it, with Touch ID for each use.
+  (git commit signing, `ssh`, `ssh-keygen -Y`) can use it, with Touch ID for each use. `keyanchor-mac` then
+  offers to set up `ssh`, git commit signing and the shells (zsh, bash, fish) to use it, showing each change
+  before it writes it.
 
 What keyanchor needs, once an OpenSSH release ships the type: accept `ssh-mldsa87-p384` as `pq_key` in
 the spec (today only `ssh-mldsa44-ed25519`), with tests against real keys. Then *Replace my key*
