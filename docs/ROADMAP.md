@@ -17,9 +17,9 @@ signing key.
 | 7 | An independent second implementation that passes the same verdicts | ✅ 0.3.0: the JavaScript verifier (`js/`), written from the spec, passes all 33 test vectors; implementations by other authors welcome | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ✅ 0.3.0: [check page](https://justarsearchguy.github.io/keyanchor/) for `owner/repo` or a dropped file | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
-| 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
+| 10 | Post-quantum key in hardware: `keyanchor-mac` keeps an `ssh-mldsa87-p384` key in the Mac's Secure Enclave with its own signer (Touch ID per use, no other app needed); any SSH agent that holds a supported key works too, and other tools can use keyanchor's key through the standard agent protocol; later security keys; moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | ✅ 0.2.0: `keyanchor unlock on` | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
-| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) and a small manager for the post-quantum keys, on top of the same CLI | 💡 after 0.2.0, on demand | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
+| 12 | keyanchor for Mac (`keyanchor-mac`, a standalone Homebrew cask): a small app combining 10, 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications, the hardware key signer), on top of the same CLI | 💡 starts with the OpenSSH release of `ssh-mldsa87-p384` | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | ✅ 0.2.0: the Action's `mode: upgrade` | [#4](https://github.com/JustaRsearchGuy/keyanchor/issues/4) |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | ✅ 0.2.0: blockstream.info and mempool.space by default | [#5](https://github.com/JustaRsearchGuy/keyanchor/issues/5) |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | ✅ 0.2.0: `verify --offline` | [#1](https://github.com/JustaRsearchGuy/keyanchor/issues/1) |
@@ -41,8 +41,8 @@ people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones
 
 **0.2.0** (released 2026-12-06) brought 11 (Touch ID), 13 (automatic proofs), 14 (two explorers), 15 (fully offline
 verification), 16 (Finder right-click), 19 (whole history) and 20 (beyond GitHub). 16 and 17 are thin
-layers over the same CLI: no second implementation, the verdicts stay identical. A full Mac app (12) waits
-until users ask for more than these.
+layers over the same CLI: no second implementation, the verdicts stay identical. The Mac app (12) starts
+with the hardware key (10), once OpenSSH releases `ssh-mldsa87-p384`.
 
 **0.3.0** (released 2026-12-07) brought 7 (JavaScript verifier), 8 (check page), 9 (time servers you trust), 21
 (`verify` fetches finished proofs), 22 (faster stamping) and 23 (your own calendar server).
@@ -82,11 +82,22 @@ No device can hold OpenSSH's `ssh-mldsa44-ed25519` key (December 2026):
 **The likely first path is the Mac's Secure Enclave.** OpenSSH's development tree added a second hybrid
 on 2026-12-05, `ssh-mldsa87-p384` (ML-DSA-87 + ECDSA P-384, not yet released, off by default). Both halves
 fit the Secure Enclave on Apple silicon: ML-DSA-87 through CryptoKit, and P-384 through the `SecKey` API,
-as reported with an end-to-end `ssh-keygen -Y sign` test in
-[Secretive issue #889](https://github.com/maxgoedjen/secretive/issues/889) (community report, not yet
-confirmed by Apple). An SSH agent holding such a key, with Touch ID per signature, would sign keyanchor
-statements without the private key ever leaving the chip; keyanchor already signs through an agent
-(`--pq key.pub`).
+as reported with an end-to-end `ssh-keygen -Y sign` test in a public community report (2026-12-05, not yet
+confirmed by Apple).
+
+**How keyanchor does it, on its own.** `keyanchor-mac` (item 12) brings a small signer: it holds both halves
+of the key in the Secure Enclave and asks for Touch ID once per signature. By default it starts only while
+keyanchor signs (binding, rotation, release countersignatures) and exits afterwards. `ssh-keygen` still
+makes every signature through it, so keyanchor keeps no cryptography of its own, and the private key never
+leaves the chip. No other app is needed.
+
+**Third parties, both ways, nothing vendor-specific:**
+
+- keyanchor signs with a key held by **any** SSH agent (a password manager, another key app, a hardware
+  key's agent): point `--pq key.pub` at the public key and the agent's socket at `SSH_AUTH_SOCK`.
+- Other tools can use the key held by `keyanchor-mac` the same way, if you switch that on: the signer then
+  keeps running and speaks the standard SSH agent protocol, so anything that signs through an SSH agent
+  (git commit signing, `ssh`, `ssh-keygen -Y`) can use it, with Touch ID for each use.
 
 What keyanchor needs, once an OpenSSH release ships the type: accept `ssh-mldsa87-p384` as `pq_key` in
 the spec (today only `ssh-mldsa44-ed25519`), with tests against real keys. Then *Replace my key*
@@ -119,19 +130,20 @@ A small app, perhaps a menu-bar icon, on top of the item-11 helper: your identit
 (✔ in Bitcoin, ◷ waiting), and backup, *Replace my key* and *Revoke* as buttons behind Touch ID. Same files
 and same commands underneath, so the command line keeps working.
 
-**Key manager for the post-quantum keys** (not passwords): the app keeps your post-quantum keys in one place,
-locked as in item 27, shows which key is in force, and lets other tools use a key without copying it: it
-answers signing requests like `ssh-agent` does, with Touch ID for each use. To check first: whether OpenSSH's
-agent protocol already handles the `mldsa44-ed25519` key type.
+**Hardware key signer** (item 10): the app keeps the post-quantum key in the Secure Enclave, shows which key
+is in force, and answers signing requests like `ssh-agent` does, with Touch ID for each use, so keyanchor
+and any other tool that signs through an SSH agent can use the key without it ever leaving the chip. Until
+OpenSSH releases `ssh-mldsa87-p384`, the file key with Touch ID unlock (items 11 and 27) stays the way.
 
-It stays small on purpose: password managers will hold post-quantum keys too, so this app only does what
-is specific to keyanchor. Hardware keys are supported once they exist (item 10); keyanchor does not make
-its own. Starts when users ask for it; a signed, notarised Mac app also needs an Apple developer account.
+It stays small on purpose: it holds keyanchor's post-quantum key, not passwords or every SSH key you own.
+Other key apps and password managers keep working next to it (item 10, third parties). A signed, notarised
+Mac app needs an Apple developer account.
 
 **How it ships:** an optional add-on, not a plugin and not a replacement. `keyanchor` (the command line, with
-the Touch ID helper and Finder actions) stays the core that everyone installs. The Mac app is a separate
-download (a Homebrew cask, a project of its own, `keyanchor-mac`) that drives the same files and commands, so
-everything done in the app also works on the command line and on Linux, and verdicts stay identical.
+the Touch ID helper and Finder actions) stays the core that everyone installs. The Mac app is a standalone
+Homebrew cask (`brew install --cask JustaRsearchGuy/tap/keyanchor-mac`, a project of its own) that needs no
+other app and drives the same files and commands, so everything done in the app also works on the command
+line and on Linux, and verdicts stay identical.
 
 ## 13. Automatic Bitcoin proofs
 
