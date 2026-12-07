@@ -14,7 +14,7 @@ signing key.
 | 4c | Guided setup and menu (`keyanchor` / `ka`), shell completions | ✅ |  |
 | 5 | First real-world anchors and a 0.1.0 release | ✅ binding in block 978,942; v0.1.0 countersigned in block 978,999, v0.1.1 in block 979,031 |  |
 | 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/keyanchor` | ✅ shipped with 0.1.0 |  |
-| 7 | An independent second implementation that passes the same verdicts | ⏳ test vectors ready: `spec/vectors/` (SPEC §11) | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
+| 7 | An independent second implementation that passes the same verdicts | ✅ 0.3.0: the JavaScript verifier (`js/`), written from the spec, passes all 33 test vectors; implementations by other authors welcome | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ✅ 0.3.0: [check page](https://justarsearchguy.github.io/keyanchor/) for `owner/repo` or a dropped file | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
 | 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
@@ -24,7 +24,7 @@ signing key.
 | 14 | Two independent block explorers must agree before an anchor counts as verified | ✅ 0.2.0: blockstream.info and mempool.space by default | [#5](https://github.com/JustaRsearchGuy/keyanchor/issues/5) |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | ✅ 0.2.0: `verify --offline` | [#1](https://github.com/JustaRsearchGuy/keyanchor/issues/1) |
 | 16 | Finder right-click on macOS: *Sign with keyanchor* and *Verify with keyanchor* on any file, Touch ID to sign | ✅ 0.2.0: `keyanchor finder on` | [#3](https://github.com/JustaRsearchGuy/keyanchor/issues/3) |
-| 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 📋 planned for 0.2.x | [#7](https://github.com/JustaRsearchGuy/keyanchor/issues/7) |
+| 17 | Shortcuts and Raycast actions: sign or verify a file from a keyboard shortcut | 💡 on demand | [#7](https://github.com/JustaRsearchGuy/keyanchor/issues/7) |
 | 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile | [#10](https://github.com/JustaRsearchGuy/keyanchor/issues/10) |
 | 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | ✅ 0.2.0: `countersign --history` / `verify --history` | [#6](https://github.com/JustaRsearchGuy/keyanchor/issues/6) |
 | 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | ✅ 0.2.0: `init --forge https://HOST/YOUR_USERNAME` | [#8](https://github.com/JustaRsearchGuy/keyanchor/issues/8) |
@@ -43,6 +43,9 @@ people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones
 verification), 16 (Finder right-click), 19 (whole history) and 20 (beyond GitHub). 16 and 17 are thin
 layers over the same CLI: no second implementation, the verdicts stay identical. A full Mac app (12) waits
 until users ask for more than these.
+
+**0.3.0** (released 2026-12-07) brought 7 (JavaScript verifier), 8 (check page), 9 (time servers you trust), 21
+(`verify` fetches finished proofs), 22 (faster stamping) and 23 (your own calendar server).
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
@@ -281,9 +284,11 @@ lock the passphrase with both, ML-KEM-768 and P-256, so breaking one is not enou
 P-256 only, and the guide and SECURITY.md will say so: there, Touch ID is convenience, and keeping the passphrase
 only is the strongest choice. Item 10 (the post-quantum signing key itself in hardware) stays separate.
 
-## Not planned
+## Not planned yet
 
-| Idea | Why not |
+Not on the list today, for the reasons below. Any of them can come back if the reasons change.
+
+| Idea | Why not now |
 |---|---|
 | Ethereum (or another proof-of-stake chain) instead of Bitcoin | its history is finalised by validator signatures, which quantum computers will break; it also costs fees |
 | Classical (RSA/ECDSA) time-stamp authorities as an anchor | their signatures are forgeable after Q-Day, so they could be backdated |
