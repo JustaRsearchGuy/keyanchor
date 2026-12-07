@@ -19,7 +19,7 @@ signing key.
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
 | 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | ✅ 0.2.0: `keyanchor unlock on` | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
-| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) on top of the same CLI | 💡 after 0.2.0, on demand | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
+| 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) and a small manager for the post-quantum keys, on top of the same CLI | 💡 after 0.2.0, on demand | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | ✅ 0.2.0: the Action's `mode: upgrade` | [#4](https://github.com/JustaRsearchGuy/keyanchor/issues/4) |
 | 14 | Two independent block explorers must agree before an anchor counts as verified | ✅ 0.2.0: blockstream.info and mempool.space by default | [#5](https://github.com/JustaRsearchGuy/keyanchor/issues/5) |
 | 15 | Offline Bitcoin check: stored block headers, proof-of-work verified without internet | ✅ 0.2.0: `verify --offline` | [#1](https://github.com/JustaRsearchGuy/keyanchor/issues/1) |
@@ -116,9 +116,19 @@ A small app, perhaps a menu-bar icon, on top of the item-11 helper: your identit
 (✔ in Bitcoin, ◷ waiting), and backup, *Replace my key* and *Revoke* as buttons behind Touch ID. Same files
 and same commands underneath, so the command line keeps working.
 
+**Key manager for the post-quantum keys** (not passwords): the app keeps your post-quantum keys in one place,
+locked as in item 27, shows which key is in force, and lets other tools use a key without copying it: it
+answers signing requests like `ssh-agent` does, with Touch ID for each use. To check first: whether OpenSSH's
+agent protocol already handles the `mldsa44-ed25519` key type.
+
 It stays small on purpose: password managers will hold post-quantum keys too, so this app only does what
 is specific to keyanchor. Hardware keys are supported once they exist (item 10); keyanchor does not make
 its own. Starts when users ask for it; a signed, notarised Mac app also needs an Apple developer account.
+
+**How it ships:** an optional add-on, not a plugin and not a replacement. `keyanchor` (the command line, with
+the Touch ID helper and Finder actions) stays the core that everyone installs. The Mac app is a separate
+download (a Homebrew cask, a project of its own, `keyanchor-mac`) that drives the same files and commands, so
+everything done in the app also works on the command line and on Linux, and verdicts stay identical.
 
 ## 13. Automatic Bitcoin proofs
 
