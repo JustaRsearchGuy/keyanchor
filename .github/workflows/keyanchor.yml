@@ -1,6 +1,8 @@
 name: keyanchor
 
-# keyanchor checks its own proofs with the published Action, so the README badge shows the real result.
+# keyanchor checks its own proofs with its own Action (from this commit), offline: Bitcoin is checked by
+# proof-of-work against the block headers in .keyanchor/headers, so the badge never depends on a block
+# explorer being reachable from GitHub's runners.
 on:
   push:
     branches: [main]
@@ -16,4 +18,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JustaRsearchGuy/keyanchor@377b6ba86c7c6409e1f99872c07924c5cff9eafc # v0.2.1
+      - uses: ./
+        with:
+          offline: true

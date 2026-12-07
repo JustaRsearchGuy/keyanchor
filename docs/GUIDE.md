@@ -341,6 +341,13 @@ them fail. The action builds a post-quantum `ssh-keygen` from the pinned, checks
 release (build time varies) because runner images do not ship one yet. It works with Ed25519, ECDSA and RSA
 SSH keys.
 
+For a badge, add `offline: true` under `with:`. The check then needs no block explorer: Bitcoin is checked
+by proof-of-work against the block headers in `.keyanchor/headers/`, which `keyanchor upgrade` (and the
+automatic proofs below) store. Public explorers sometimes rate-limit GitHub's shared runners, and an
+answer they don't give is reported as unverifiable, never as passed. Offline cannot decide the order of a
+key replacement or revocation; verify online after those. Online lookups retry a rate limit or an
+outage twice before they give up.
+
 ### Fetch the Bitcoin proofs automatically
 
 A fresh timestamp waits a few hours for Bitcoin. Instead of coming back to run `keyanchor upgrade`, let

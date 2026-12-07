@@ -21,6 +21,9 @@ inputs:
   explorer:
     description: Esplora APIs that must agree on each Bitcoin block, one per line. Empty uses blockstream.info and mempool.space.
     default: ""
+  offline:
+    description: "true: check Bitcoin only against the block headers stored in dir (proof-of-work, no network). Steady for badges; a key replacement or revocation then needs an online check."
+    default: "false"
   fail-on-pending:
     description: Fail while proofs still wait for Bitcoin (normal for a few hours after stamping).
     default: "false"
@@ -60,6 +63,7 @@ runs:
         KA_FILES: ${{ inputs.files }}
         KA_EXPLORER: ${{ inputs.explorer }}
         KA_FAIL_ON_PENDING: ${{ inputs.fail-on-pending }}
+        KA_OFFLINE: ${{ inputs.offline }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action-verify.sh"
     - name: Upgrade
       id: upgrade

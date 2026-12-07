@@ -3,12 +3,16 @@
 set -uo pipefail
 KA="python3 $GITHUB_ACTION_PATH/bin/keyanchor"
 args=(--dir "$KA_DIR" verify)
-while IFS= read -r url; do  # drop CRs (lines pasted from Windows) and surrounding blanks, the same in every bash
-  url=${url//$'\r'/}
-  url=${url#"${url%%[![:space:]]*}"}
-  url=${url%"${url##*[![:space:]]}"}
-  [ -n "$url" ] && args+=(--explorer "$url")
-done <<< "$KA_EXPLORER"
+if [ "${KA_OFFLINE:-false}" = true ]; then
+  args+=(--offline)  # stored headers only: no explorer, so explorer lines are ignored
+else
+  while IFS= read -r url; do  # drop CRs (lines pasted from Windows) and surrounding blanks, the same in every bash
+    url=${url//$'\r'/}
+    url=${url#"${url%%[![:space:]]*}"}
+    url=${url%"${url##*[![:space:]]}"}
+    [ -n "$url" ] && args+=(--explorer "$url")
+  done <<< "$KA_EXPLORER"
+fi
 while IFS= read -r ref; do [ -n "$ref" ] && args+=(--ref "$ref"); done <<< "$KA_REFS"
 while IFS= read -r file; do [ -n "$file" ] && args+=(--file "$file"); done <<< "$KA_FILES"
 

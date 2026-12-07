@@ -142,6 +142,37 @@ class OtsTest(unittest.TestCase):
         ts.attestations.append(ots.Attestation.pending("https://a.pool.opentimestamps.org"))
         self.assertEqual(ots.check_anchor(ts, lambda h: (b"", 0)).status, "pending")
 
+    def test_explorer_get_retries_rate_limits_and_outages_but_never_a_post(self):
+        import io
+        import urllib.error
+
+        def http_error(code, headers=None):
+            return urllib.error.HTTPError("https://x.example/a", code, "busy", headers, io.BytesIO())
+
+        ok = mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b"answer"
+        slept = []
+        with mock.patch.object(ots, "_sleep", slept.append):
+            with mock.patch("urllib.request.urlopen", side_effect=[http_error(429, {"Retry-After": "1"}),
+                                                                   OSError("reset"), ok]):
+                self.assertEqual(ots.http_get("https://x.example/a"), b"answer")
+            self.assertEqual(slept, [1.0, ots.RETRY_DELAYS[1]])  # the server's Retry-After wins when given
+
+            slept.clear()
+            with mock.patch("urllib.request.urlopen", side_effect=[http_error(503)] * 3):
+                with self.assertRaisesRegex(ots.OtsError, "HTTP 503"):
+                    ots.http_get("https://x.example/a")
+            self.assertEqual(len(slept), 2)  # three tries in all, then a real failure (unverifiable)
+
+            slept.clear()
+            with mock.patch("urllib.request.urlopen", side_effect=[http_error(400)]):
+                with self.assertRaises(ots.OtsError):
+                    ots.http_get("https://x.example/a")
+            with mock.patch("urllib.request.urlopen", side_effect=[http_error(503)]):
+                with self.assertRaises(ots.OtsError):
+                    ots.http_post("https://x.example/a", b"digest")  # stamping is never sent twice
+            self.assertEqual(slept, [])
+
     def test_explorer_is_asked_once_per_block(self):
         # Calendars often anchor the same proof in the same block twice; each HTTPS round trip costs ~1 s.
         root = "11" * 32

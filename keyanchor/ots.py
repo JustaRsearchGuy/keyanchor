@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -267,21 +268,40 @@ def read_detached(data: bytes) -> Timestamp:
     return ts
 
 
+# Public explorers and calendars rate-limit shared machines (CI runners) and have brief outages: a GET that
+# fails with 429, a 5xx or a network error is tried again after these pauses before it counts as a failure.
+RETRY_DELAYS = (2.0, 6.0)
+MAX_RETRY_AFTER = 30.0
+_sleep = time.sleep  # tests replace it
+
+
+def _retry_after(exc: urllib.error.HTTPError, default: float) -> float:
+    value = exc.headers.get("Retry-After") if exc.headers else None
+    return min(float(value), MAX_RETRY_AFTER) if value and value.strip().isdigit() else default
+
+
 def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "application/vnd.opentimestamps.v1") -> Optional[bytes]:
     parts = urlsplit(url)
     local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
     if parts.scheme != "https" and not local:
         raise OtsError(f"refusing non-HTTPS URL {url}")
     request = urllib.request.Request(url, data=body, method=method, headers={"Accept": accept, "User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            data = response.read(MAX_RESPONSE + 1)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return None
-        raise OtsError(f"{url}: HTTP {exc.code}") from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise OtsError(f"{url}: {exc}") from exc
+    delays = RETRY_DELAYS if method == "GET" else ()  # a POST (stamping) is never sent twice
+    for attempt in range(len(delays) + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = response.read(MAX_RESPONSE + 1)
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            if attempt == len(delays) or not (exc.code == 429 or exc.code >= 500):
+                raise OtsError(f"{url}: HTTP {exc.code}") from exc
+            _sleep(_retry_after(exc, delays[attempt]))
+        except (urllib.error.URLError, OSError) as exc:
+            if attempt == len(delays):
+                raise OtsError(f"{url}: {exc}") from exc
+            _sleep(delays[attempt])
     if len(data) > MAX_RESPONSE:
         raise OtsError(f"{url}: response too large")
     return data

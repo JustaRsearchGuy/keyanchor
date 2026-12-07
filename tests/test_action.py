@@ -19,7 +19,7 @@ class ActionMetadataTest(unittest.TestCase):
 class ActionScriptTest(unittest.TestCase):
     """scripts/action-verify.sh with a stand-in keyanchor that records its arguments."""
 
-    def run_action(self, explorer):
+    def run_action(self, explorer, offline="false"):
         import json
         import subprocess
         import tempfile
@@ -30,7 +30,7 @@ class ActionScriptTest(unittest.TestCase):
             with open(fake, "w") as fh:
                 fh.write("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[0] + '.args', 'w'))\nprint('ok')\n")
             env = dict(os.environ, GITHUB_ACTION_PATH=d, KA_DIR=".keyanchor", KA_REFS="", KA_FILES="",
-                       KA_EXPLORER=explorer, KA_FAIL_ON_PENDING="false",
+                       KA_EXPLORER=explorer, KA_FAIL_ON_PENDING="false", KA_OFFLINE=offline,
                        GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), GITHUB_OUTPUT=os.path.join(d, "output"))
             subprocess.run(["bash", os.path.join(root, "scripts", "action-verify.sh")], env=env, check=True,
                            capture_output=True)
@@ -42,6 +42,11 @@ class ActionScriptTest(unittest.TestCase):
         args = self.run_action("https://a.example/api\n\n  https://b.example/api \r\n")
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--explorer"],
                          ["https://a.example/api", "https://b.example/api"])
+
+    def test_offline_checks_stored_headers_and_never_asks_an_explorer(self):
+        args = self.run_action("https://a.example/api", offline="true")
+        self.assertIn("--offline", args)
+        self.assertNotIn("--explorer", args)
 
 
 FAKE_KEYANCHOR = """import os, sys

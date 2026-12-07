@@ -4,6 +4,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
+## Unreleased
+
+- The GitHub Action has an `offline` input: Bitcoin checked against the stored block headers, no block
+  explorer needed, for steady badges. keyanchor's own badge uses it.
+- Block explorer and calendar lookups retry a rate limit (HTTP 429), a server error or a network error
+  twice before the check counts as unverifiable; stamping requests are never repeated.
+
 ## 0.2.1
 
 Fixes and a conformance suite; no format change. Update with `brew upgrade keyanchor` or
