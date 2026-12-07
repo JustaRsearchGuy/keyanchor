@@ -35,6 +35,11 @@ signing key.
 | 25 | Automation beyond GitHub: a GitLab CI template; test the Action on Codeberg/Forgejo Actions | 📋 planned for 0.4 |  |
 | 26 | More identity hosts: SourceHut and Launchpad (both publish users' SSH keys; tested) | 📋 planned for 0.4 |  |
 | 27 | Quantum-safe Touch ID unlock: lock the passphrase with ML-KEM-768 in the Secure Enclave (macOS 26+), together with today's P-256; say plainly in GUIDE and SECURITY.md what older macOS gets | 📋 planned for 0.4 |  |
+| 28 | Pending requests window in `keyanchor-mac`: every signing request waiting for Touch ID, with the asking app, approve or deny | 💡 with 12, on demand |  |
+| 29 | Agent forwarding: use the shared key on a remote server over `ssh -A`, every use approved on the Mac | 💡 with 12, on demand |  |
+| 30 | OpenSSH certificates for the shared key (companies that sign user keys with a CA) | 💡 with 12, on demand |  |
+| 31 | Translations of `keyanchor-mac` and the guided setup | 💡 with 12, on demand |  |
+| 32 | Update notice in `keyanchor-mac`: shows when a newer version exists; updating stays with Homebrew | 💡 with 12, on demand |  |
 
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
@@ -323,6 +328,23 @@ macOS 26 added post-quantum keys inside the Secure Enclave (CryptoKit `SecureEnc
 lock the passphrase with both, ML-KEM-768 and P-256, so breaking one is not enough. On macOS before 26 it stays
 P-256 only, and the guide and SECURITY.md will say so: there, Touch ID is convenience, and keeping the passphrase
 only is the strongest choice. Item 10 (the post-quantum signing key itself in hardware) stays separate.
+
+## 28–32. Key holder extras in `keyanchor-mac`
+
+Once other tools can use the key held by `keyanchor-mac` (item 10, opt-in), the app grows the parts a general
+key holder needs, each built when people ask for it:
+
+- **28. Pending requests:** a window listing every signing request that waits for Touch ID, with the app that
+  asks, so a burst of requests is visible and can be denied in one place.
+- **29. Agent forwarding:** `ssh -A` to a server lets that server ask the Mac for a signature; each use still
+  needs Touch ID on the Mac and names the server it came from.
+- **30. OpenSSH certificates:** a company CA can sign the shared key; the app stores the certificate next to
+  the key and offers both to `ssh`.
+- **31. Translations:** the app and the guided setup in more languages, starting with German.
+- **32. Update notice:** the app checks the public release list and says when a newer version exists. It
+  never downloads or installs anything itself; `brew upgrade` does.
+
+None of this changes keyanchor's proofs or the verdicts of `verify`.
 
 ## Not planned yet
 
