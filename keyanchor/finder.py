@@ -42,7 +42,8 @@ MARK = "KeyanchorFinderAction"  # in each Info.plist: `off` removes only bundles
 FILE_TYPES = ["public.data"]  # regular files of any kind; folders cannot be countersigned
 PBS = "/System/Library/CoreServices/pbs"  # makes Finder pick up added or removed Quick Actions at once
 # Settings the actions need from the shell that ran `finder on`: Finder starts them with an empty environment.
-CARRIED = ("PATH", "XDG_CONFIG_HOME", "KEYANCHOR_SSH_KEYGEN", "KEYANCHOR_UNLOCK_HELPER")
+CARRIED = ("PATH", "XDG_CONFIG_HOME", "KEYANCHOR_SSH_KEYGEN", "KEYANCHOR_UNLOCK_HELPER", "KEYANCHOR_TSA",
+           "KEYANCHOR_TRUST_TSA", "KEYANCHOR_CALENDARS", "KEYANCHOR_OPENSSL")
 
 
 def run(args: argparse.Namespace) -> int:

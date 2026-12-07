@@ -2,11 +2,16 @@
 scripts/make-vectors.py, so the vectors on disk are exactly what the tests check."""
 from typing import List
 
+from keyanchor import tsa
 from keyanchor.difficulty import BITS, FIRST_PERIOD
 from keyanchor.store import BundleError, unpack_bundle
 from keyanchor.verify import covering_subject, verify_store
 
 DIGEST_FIELD = {"file": "sha256", "git-tree": "tree_sha256"}
+
+
+class NeedsOpenssl(Exception):
+    """The case trusts time servers (trust_tsa), and checking their tokens needs OpenSSL >= 3.5."""
 
 
 def run_case(case: dict, bundle: bytes, tmp: str) -> List[str]:
@@ -32,7 +37,12 @@ def run_case(case: dict, bundle: bytes, tmp: str) -> List[str]:
             return ["the case's difficulty table disagrees with keyanchor/difficulty.py"]
         lookup = None
 
-    report = verify_store(store, lookup)
+    trust = None
+    if "trust_tsa" in case:
+        if tsa.find_openssl()[0] is None:
+            raise NeedsOpenssl(tsa.find_openssl()[1])
+        trust = tsa.trust_from([(f"trust_tsa[{i}]", pem.encode("ascii")) for i, pem in enumerate(case["trust_tsa"])])
+    report = verify_store(store, lookup, trust)
     problems = []
     if report.overall != expected["overall"]:
         problems.append(f"overall {report.overall}, expected {expected['overall']}")

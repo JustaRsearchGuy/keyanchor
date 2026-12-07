@@ -180,6 +180,15 @@ class InstallTest(FakeMac, unittest.TestCase):
         open(os.path.join(prefix, "opt", "keyanchor", "libexec", "bin", "python"), "w").close()
         self.assertEqual(finder._stable(python), os.path.join(prefix, "opt", "keyanchor", "libexec", "bin", "python"))
 
+    def test_time_server_and_calendar_settings_reach_the_quick_actions(self):
+        # Finder starts Quick Actions with an empty environment: what `finder on` saw must be written into them.
+        settings = {"KEYANCHOR_TSA": "https://tsa.example/ http://127.0.0.1:3180/", "KEYANCHOR_TRUST_TSA": "/a/root.pem",
+                    "KEYANCHOR_CALENDARS": "https://ots.example", "KEYANCHOR_OPENSSL": "/opt/openssl"}
+        with mock.patch.dict(os.environ, settings):
+            text = finder.script("verify")
+        for name, value in settings.items():
+            self.assertIn(f"export {name}={shlex.quote(value)}", text)
+
 
 @unittest.skipUnless(HAVE_PQ, "ssh-keygen without final mldsa44-ed25519 keys (needs OpenSSH >= 10.6)")
 class SignVerifyTest(FakeMac, unittest.TestCase):
@@ -213,7 +222,7 @@ class SignVerifyTest(FakeMac, unittest.TestCase):
         ts.attestations.append(ots.Attestation.bitcoin(height))
         self.blocks[height] = (bytes.fromhex(address), 1_800_000_000 + height)
 
-    def fake_stamp(self, store, addresses):
+    def fake_stamp(self, store, addresses, calendars=None):
         if self.calendars == "down":
             return len(addresses)
         for address in addresses:
@@ -291,7 +300,7 @@ class SignVerifyTest(FakeMac, unittest.TestCase):
         self.assertEqual(self.shown()[-1][:2], ("notification", "◷ contract.pdf: waiting for Bitcoin"))
         before = self.store.addresses()
 
-        def calendar_answers(ts):  # a few hours later: the calendar has the Bitcoin path
+        def calendar_answers(ts, calendars=()):  # a few hours later: the calendar has the Bitcoin path
             self.anchor(ts, ts.msg.hex())
             return 1, []
 

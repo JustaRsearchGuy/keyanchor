@@ -4,12 +4,48 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
-## Unreleased
+## 0.3.0
 
+Faster checks you choose, and a check page in the browser. Update with `brew upgrade keyanchor` or
+`pipx upgrade keyanchor`. Bundles with time-stamp tokens need keyanchor 0.3 to read.
+
+- **`.keyanchor/bundle.json`** (SPEC §1, §8): `init`, `rotate`, `revoke`, `countersign`, `stamp` and
+  `upgrade` (also the Action's upgrade mode) rewrite the whole proof as one bundle inside the store, so plain
+  file hosts serve it in one request. Commit it with the rest; verifying a store ignores it.
+- **Check a repository in the browser** (`js/web`): type `owner/repo` (GitHub, GitLab, Codeberg) or a link
+  to a `bundle.json`; the page fetches the proof, checks signatures, fetches finished Bitcoin proofs from
+  the calendars and asks two block explorers, step by step, with links to the Bitcoin transactions.
+- **Time servers you trust** (SPEC §5.2): `--tsa URL` on `init`, `rotate`, `revoke`, `countersign` and
+  `stamp` (or `KEYANCHOR_TSA`) adds an RFC 3161 time-stamp token from a server you choose; `stamp --tsa`
+  adds one to statements that have none from that server. Only ML-DSA and SLH-DSA tokens are kept; RSA and
+  ECDSA ones are refused. A failing server never stops the Bitcoin timestamp. `verify --trust-tsa PEM` (or
+  `KEYANCHOR_TRUST_TSA`) counts tokens that lead to that certificate, checked by OpenSSL 3.5 or newer: a
+  statement still waiting for Bitcoin is then **provisional** (exit code 4), but only where no order of key
+  events depends on it (never a rotation or revocation, never a second binding of the same key). Bitcoin
+  still decides; once anchored, a token is shown as extra evidence. Without `--trust-tsa`, tokens change
+  nothing.
+- `contrib/own-tsa/own_tsa.py`: your own free ML-DSA-65 time server (certificates and a small HTTP server).
+- Bundles with tokens use format `keyanchor-bundle/v3`, which older verifiers cannot read; stores without
+  tokens still write v1 or v2. `bundle --v1` leaves tokens out.
+- The GitHub Action has a `trust-tsa` input and reports `status=provisional`; it passes like pending, and
+  `fail-on-pending: true` fails it.
+- Conformance vectors 25 to 33 cover time-stamp tokens (case member `trust_tsa`).
 - The GitHub Action has an `offline` input: Bitcoin checked against the stored block headers, no block
   explorer needed, for steady badges. keyanchor's own badge uses it.
 - Block explorer and calendar lookups retry a rate limit (HTTP 429), a server error or a network error
   twice before the check counts as unverifiable; stamping requests are never repeated.
+- **Your own calendar server:** `--calendar URL` (repeatable) on `init`, `rotate`, `revoke`, `countersign`
+  and `stamp` stamps with the servers you name instead of the public calendars; on `upgrade` and `verify` it
+  adds them to the calendars keyanchor fetches proofs from. `KEYANCHOR_CALENDARS` (comma-separated) sets the
+  default. HTTPS only, except plain HTTP to this machine. Verifiers still check the Bitcoin block itself.
+- `verify` fetches finished proofs (roadmap item 21): online, for a statement whose proof is still a calendar
+  promise, it asks the calendar for the finished proof and uses it for that check only, never writing to the
+  store or bundle. The output names each such statement and asks the publisher to run `keyanchor upgrade`;
+  JSON output lists them in `proofs_fetched`. `--no-fetch` turns it off.
+- Stamping asks all calendars at once (roadmap item 22) and still keeps every answer.
+- On Apple's built-in Python, which cannot use TLS 1.3, a calendar lost to a failed TLS handshake is named in
+  one line with the fix (Homebrew's Python), instead of disappearing silently. Such a handshake failure is
+  no longer retried.
 
 ## 0.2.1
 

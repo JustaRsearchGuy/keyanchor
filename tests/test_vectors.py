@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from tests.test_flow import HAVE_PQ
-from tests.vectors import run_case
+from tests.vectors import NeedsOpenssl, run_case
 
 VECTORS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "spec", "vectors")
 
@@ -22,7 +22,10 @@ class VectorTest(unittest.TestCase):
                 with open(os.path.join(VECTORS, name, "bundle.json"), "rb") as fh:
                     bundle = fh.read()
                 with tempfile.TemporaryDirectory() as tmp:
-                    self.assertEqual(run_case(case, bundle, tmp), [])
+                    try:
+                        self.assertEqual(run_case(case, bundle, tmp), [])
+                    except NeedsOpenssl as exc:  # time-server cases (SPEC §5.2) only
+                        self.skipTest(str(exc))
 
 
 if __name__ == "__main__":

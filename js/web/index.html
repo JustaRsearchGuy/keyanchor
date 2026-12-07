@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<title>keyanchor · check a repository</title>
+<meta name="description" content="Check a project's keyanchor proofs in your browser: signatures, and the Bitcoin transactions that anchor them.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{{IMPORTMAP}}</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <img src="logo.svg" alt="" width="34" height="26">
+    <span class="name">keyanchor</span>
+  </header>
+  <h1>Check a repository</h1>
+
+  <form id="form" class="ask">
+    <label for="repo" class="sr-only">Repository, or a link to a bundle.json</label>
+    <input id="repo" name="repo" type="text" placeholder="owner/repo"
+      autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+    <button type="submit" id="go">Check</button>
+  </form>
+  <p class="hint">GitHub by default; also gitlab.com/… and codeberg.org/…, or a link to a bundle.json</p>
+  <p class="error" id="input-error" role="alert" hidden></p>
+
+  <label class="drop" id="drop">
+    <input type="file" id="files" multiple>
+    Or drop a file and its proof here
+  </label>
+  <p class="hint" id="picked" hidden></p>
+
+  <table class="steps" id="steps" aria-live="polite" hidden>
+    <colgroup><col class="c-mark"><col class="c-label"><col><col class="c-ms"></colgroup>
+    <tbody id="step-rows"></tbody>
+  </table>
+  <section id="result" aria-live="polite" hidden></section>
+
+  <footer>
+    Nothing is uploaded. Bitcoin decides.
+    <a href="https://github.com/JustaRsearchGuy/keyanchor">About keyanchor</a>
+  </footer>
+</main>
+</body>
+</html>

@@ -6,18 +6,24 @@ verdicts. Key words MUST/SHOULD as in RFC 2119.
 
 ## 1. Store layout
 
-A store is a directory (default `.keyanchor/`) with a subdirectory `statements/` and, optionally, `headers/`:
+A store is a directory (default `.keyanchor/`) with a subdirectory `statements/` and, optionally, `headers/`
+and `bundle.json`:
 
 ```
 statements/<address>.json        statement bytes (§2)
 statements/<address>.<role>.sig  one SSHSIG signature per required role (§4)
 statements/<address>.ots         OpenTimestamps proof of <address> (§5)
+statements/<address>.<id>.tsr    RFC 3161 time-stamp token for <address>, any number (§5.2)
 headers/<height>.hdr             80-byte Bitcoin block header at <height>, for offline checks (§5.1)
+bundle.json                      the whole store as one bundle (§8), a convenience copy
 ```
 
 `<address>` is the lowercase hex SHA-256 of the exact `.json` bytes; `<height>` is decimal without leading
-zeros. Files are immutable once written, except `.ots`, which `upgrade` replaces with a more complete proof
-of the same digest. Headers are public chain data; a verifier trusts none of them without §5.1.
+zeros; `<id>` is the first 16 lowercase hex digits of the SHA-256 of the token's bytes. Files are immutable
+once written, except `.ots`, which `upgrade` replaces with a more complete proof of the same digest. Headers
+are public chain data; a verifier trusts none of them without §5.1. `bundle.json` is rewritten by every
+command that changes the store (never by a verification); it exists so a host that serves only plain files
+can serve the whole proof as one file (§8). A verifier of a store directory MUST ignore it.
 
 ## 2. Statement bytes
 
@@ -178,6 +184,56 @@ One order stays decided offline: a countersignature by the chain's only key is a
 check would place it before that key's binding. Only that key's holder can make such a countersignature,
 and they could sign the same content again at any time.
 
+### 5.2 Time-stamp tokens
+
+`<address>.<id>.tsr` is an RFC 3161 time-stamp token: a DER CMS `ContentInfo` holding `SignedData`. Tokens
+come from time servers the statement's author chose, and they count only for verifiers who trust those
+servers. They add evidence and never take any away: a token never refutes, never changes or replaces a
+Bitcoin anchor, and never decides the order of key events. Bitcoin alone decides who was first.
+
+A verifier chooses a set of trusted certificates (a time server's root or intermediate); with none, no
+token counts. A token is *valid* for that verifier iff all of:
+
+1. its file name matches its bytes (`<id>`) and it is at most 256 KiB;
+2. it is a `SignedData` with exactly one `SignerInfo` that carries its signer's certificate, over
+   `eContentType` id-ct-TSTInfo (1.2.840.113549.1.9.16.1.4) with a primitive `eContent`; the TSTInfo has
+   version 1 and a `messageImprint` with hash algorithm SHA-256 (2.16.840.1.101.3.4.2.1) whose
+   `hashedMessage` is the 32 bytes of `<address>`;
+3. the `SignerInfo` signature algorithm, and the signature algorithm of every certificate in the token, is
+   pure ML-DSA (2.16.840.1.101.3.4.3.17 to .19, RFC 9881) or SLH-DSA (2.16.840.1.101.3.4.3.20 to .31,
+   RFC 9909), and the public key algorithm in the signer certificate's `SubjectPublicKeyInfo` is exactly the
+   `SignerInfo` signature algorithm (a verifier checks the signature with the certificate's key, so a
+   classical key under a post-quantum label must not count). A trusted certificate counts only with an
+   ML-DSA or SLH-DSA public key. Classical signatures and keys (RSA, ECDSA, EdDSA) are refused because a
+   quantum computer could forge them, exactly when keyanchor matters;
+4. the signature verifies, and the signer's certificate chains to a trusted certificate (which may be an
+   intermediate) using only the token's certificates and the trusted ones, never a system trust store; every
+   certificate on the chain is valid at the token's `genTime`, and the signer's certificate has the critical
+   extended key usage id-kp-timeStamping alone. CMS signed attributes are verified as CMS requires.
+
+A token that fails a rule is ignored. A verifier that cannot run rule 4 (the reference implementation calls
+OpenSSL 3.5 or newer: `openssl cms -verify -purpose timestampsign -partial_chain -attime <genTime>`) reports
+the token as not checked and treats it as not valid. Revocation of time-server certificates is not checked;
+trust only servers whose keys you expect to stay safe.
+
+A statement's *trusted time* is the earliest `genTime` among its valid tokens. A statement is
+**provisional** iff its bytes, members and signatures verify, its anchor is pending, missing or unstamped
+(never unverifiable or refuted), it has a trusted time, and:
+
+- `binding`: it is the only binding with valid signatures for its `classical_key`, and no rotation or
+  revocation with valid signatures names it (as `predecessor` or `revokes`), whatever their anchors;
+- `countersign`: its `signer` is a binding as just described (the only one for its key, named by no rotation
+  or revocation), and that binding either is verified as the whole chain (§6: the chain's only member) or is
+  provisional with a trusted time not later than the countersignature's;
+- `rotation`, `revocation`: never. Their order relative to each other and to countersignatures decides
+  authority, and only Bitcoin may decide order.
+
+With one binding and no key events, the binding's post-quantum key is the chain's only key and only its
+holder can countersign, so the moment a countersignature reaches Bitcoin changes no one's authority (as the
+exception in §5.1). Provisional is not a promise: once anchors are valid, §6 alone judges, and a
+countersignature that Bitcoin places before its binding is refuted then. Once a statement's anchor is valid,
+its tokens are extra evidence only.
+
 ## 6. Chain resolution
 
 A statement is *usable* when its bytes, members and all signatures verify and its anchor is valid.
@@ -194,10 +250,13 @@ A statement is *usable* when its bytes, members and all signatures verify and it
 4. **In force at height h:** the last chain member with `height ≤ h`, unless its `revoked ≤ h`.
 5. **Countersignatures.** Verified iff usable and its `signer` is the member in force at the
    countersignature's anchor height. If the signer's chain is not decided (pending or unverifiable), the
-   countersignature takes that status; if the signer belongs to no chain, it is refuted.
+   countersignature takes that status; if the signer belongs to no chain, it is refuted. A countersignature
+   whose anchor is not valid yet is pending, or provisional when §5.2 says so.
 
-Statuses rank `verified < pending < unverifiable < refuted`; a store's overall status is the worst status of
-any statement, anchor, chain or countersignature. An empty store is unverifiable.
+Statuses rank `verified < provisional < pending < unverifiable < refuted`. A chain whose only binding is
+provisional (§5.2) is provisional, and a provisional statement counts as provisional instead of pending. A
+store's overall status is the worst status of any statement, anchor, chain or countersignature. An empty
+store is unverifiable.
 
 ## 7. Content checks
 
@@ -227,15 +286,21 @@ older than the countersigned history. These hints never change the result.
 A bundle carries a whole store in one JSON file: `{"format": FORMAT, "files": {NAME: BASE64}}`. With
 `"format": "keyanchor-bundle/v1"`, every NAME is exactly `<address>.json`, `<address>.ots` or
 `<address>.<role>.sig` (§1); `"keyanchor-bundle/v2"` additionally allows `<height>.hdr` (§1), which go to
-`headers/`. BASE64 is the file's bytes. A verifier MUST reject any other name or format (no directories, no
+`headers/`; `"keyanchor-bundle/v3"` additionally allows `<address>.<id>.tsr` (§1, §5.2), which go to
+`statements/`. BASE64 is the file's bytes. A verifier MUST reject any other name or format (no directories, no
 other characters), SHOULD cap the bundle size, writes the files into an empty store, and then verifies that
-store as in §5–§7. Writers SHOULD use v1 when they have no headers, so older verifiers can read it. The
-verifier evaluates only the supplied statements. A valid bundle can omit earlier bindings or revocations.
-Applications MUST establish the expected signer independently.
+store as in §5–§7. Writers SHOULD use v3 only when they have time-stamp tokens, otherwise v2 only when they
+have headers, otherwise v1, so older verifiers can read it. The verifier evaluates only the supplied
+statements. A valid bundle can omit earlier bindings or revocations. Applications MUST establish the
+expected signer independently.
+
+A store's `bundle.json` (§1) is such a bundle of that store, written by the same rules. Fetched on its own
+(for example from a repository's plain-file URL), it is verified like any other bundle and is exactly as
+untrusted.
 
 ## 9. CLI exit codes
 
-`0` verified · `1` refuted · `2` unverifiable or usage error · `3` pending.
+`0` verified · `1` refuted · `2` unverifiable or usage error · `3` pending · `4` provisional (§5.2).
 
 ## 10. Proof next to a file
 
@@ -257,11 +322,13 @@ bundle (§8), and `case.json`:
 | `mode` | `chain`: the Bitcoin chain is the `chain` member; `offline`: no chain, only the bundle's headers (§5.1) |
 | `chain` | `chain` mode: `{"<height>": "<Merkle root>"}`, hex in internal byte order (the bytes the proof's message must equal). A height not listed cannot be read: its anchors are unverifiable |
 | `difficulty` | `offline` mode: `{"<period>": nBits}`, the difficulty periods (`height // 2016`) the verifier knows |
+| `trust_tsa` | optional: PEM certificates (strings) the verifier trusts for time-stamp tokens (§5.2); absent means none. A verifier that cannot check tokens (§5.2 rule 4) cannot run these cases |
 | `subjects` | content to check (§7): `{"kind": "file", "sha256": …}` or `{"kind": "git-tree", "tree_sha256": …}`, matched against countersign items of that kind |
 | `expected` | `{"bundle": "rejected"}` when §8 requires rejecting the bundle; otherwise `overall` (the store's status, §6), `countersigns` (`{address: status}` for every countersign statement, §6.5) and `subjects` (one status per subject, in order, §7) |
 
 A conforming verifier reaches every `expected` value; the wording of its output is free. Chain cases use
 synthetic anchors (one appended nonce and a SHA-256 step per proof) on a stand-in chain; offline cases use
-this repository's real proofs and headers. Any change to §2–§8 updates the vectors in the same change.
+this repository's real proofs and headers; time-server cases use throwaway ML-DSA-65 and ECDSA time servers.
+Any change to §2–§8 updates the vectors in the same change.
 `scripts/make-vectors.py` regenerates them and refuses to write a case on which the reference
 implementation disagrees.

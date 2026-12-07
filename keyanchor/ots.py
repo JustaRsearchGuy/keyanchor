@@ -11,9 +11,11 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -48,7 +50,8 @@ DEFAULT_CALENDARS: Tuple[str, ...] = (
     "https://ots.btc.catallaxy.com",
 )
 # Pending attestations name backend calendars (e.g. bob.btc.calendar.opentimestamps.org), not the pool
-# URLs above; upgrade only contacts hosts matching these patterns (same set as the official client).
+# URLs above; upgrade only contacts hosts matching these patterns (same set as the official client), plus the
+# calendar servers the user names (`--calendar`), so a proof can never make keyanchor fetch arbitrary URLs.
 CALENDAR_HOST_PATTERNS: Tuple[str, ...] = (
     "*.calendar.opentimestamps.org",
     "*.calendar.eternitywall.com",
@@ -59,6 +62,9 @@ DEFAULT_EXPLORER = "https://blockstream.info/api"
 DEFAULT_EXPLORERS = (DEFAULT_EXPLORER, "https://mempool.space/api")
 USER_AGENT = "keyanchor/0.1"
 _URI_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._\-/]*)?$")
+# A calendar server on this machine (a test server, or otsd before its reverse proxy) may use plain HTTP.
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+_LOCAL_URI_RE = re.compile(r"^http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/[A-Za-z0-9._\-/]*)?$")
 
 Op = Tuple[int, Optional[bytes]]
 Post = Callable[[str, bytes], Optional[bytes]]
@@ -69,6 +75,22 @@ HeaderSource = Callable[[int], Optional[bytes]]  # height -> stored 80-byte bloc
 
 class OtsError(Exception):
     pass
+
+
+class TlsError(OtsError):
+    """A TLS handshake failed (not a certificate problem): retrying the same Python never helps."""
+
+    def __init__(self, url: str, detail: object) -> None:
+        super().__init__(f"{url}: TLS handshake failed: {detail}")
+        self.host = urlsplit(url).hostname or url
+
+
+class CalendarsFailed(OtsError):
+    """Too few calendars answered a stamp; `errors` holds each failure."""
+
+    def __init__(self, message: str, errors: List[OtsError]) -> None:
+        super().__init__(message)
+        self.errors = errors
 
 
 class Reader:
@@ -171,7 +193,7 @@ class Attestation:
 
     def uri(self) -> str:
         uri = Reader(self.payload).varbytes(1000).decode("ascii", "replace")
-        if not _URI_RE.match(uri):
+        if not (_URI_RE.match(uri) or _LOCAL_URI_RE.match(uri)):
             raise OtsError(f"calendar URI not allowed: {uri!r}")
         return uri
 
@@ -282,7 +304,7 @@ def _retry_after(exc: urllib.error.HTTPError, default: float) -> float:
 
 def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "application/vnd.opentimestamps.v1") -> Optional[bytes]:
     parts = urlsplit(url)
-    local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    local = parts.scheme == "http" and parts.hostname in LOOPBACK
     if parts.scheme != "https" and not local:
         raise OtsError(f"refusing non-HTTPS URL {url}")
     request = urllib.request.Request(url, data=body, method=method, headers={"Accept": accept, "User-Agent": USER_AGENT})
@@ -299,6 +321,10 @@ def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "ap
                 raise OtsError(f"{url}: HTTP {exc.code}") from exc
             _sleep(_retry_after(exc, delays[attempt]))
         except (urllib.error.URLError, OSError) as exc:
+            # A TLS protocol failure (a plain SSLError: an alert such as "handshake failure") repeats on every
+            # try with this Python; certificate errors, timeouts and dropped connections keep the retries.
+            if type(getattr(exc, "reason", exc)) is ssl.SSLError:
+                raise TlsError(url, getattr(exc, "reason", exc)) from exc
             if attempt == len(delays):
                 raise OtsError(f"{url}: {exc}") from exc
             _sleep(delays[attempt])
@@ -315,47 +341,86 @@ def http_get(url: str) -> Optional[bytes]:
     return _http("GET", url)
 
 
-def stamp(digest: bytes, calendars: Sequence[str] = DEFAULT_CALENDARS, post: Post = http_post, min_ok: int = 2) -> Tuple[Timestamp, List[str]]:
-    """Submit a blinded commitment to calendars. Returns the proof and per-calendar errors."""
+def calendar_url(url: str) -> str:
+    """A calendar server URL the user named: HTTPS, or plain HTTP to this machine. Without a trailing slash."""
+    url = url.strip().rstrip("/")
+    try:
+        parts = urlsplit(url)
+        usable = bool(parts.hostname) and parts.port != 0 and not (parts.username or parts.password or parts.query
+                                                                    or parts.fragment) \
+            and (parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in LOOPBACK))
+    except ValueError:  # unbalanced IPv6 brackets, a port that is no number in range
+        usable = False
+    if not usable:
+        raise OtsError(f"not a calendar server URL: {url!r} (give https://HOST, or http://localhost:PORT for a "
+                       "server on this machine)")
+    return url
+
+
+def _origin(url: str) -> Tuple[str, str, int]:
+    """(scheme, host, port); a URL from a proof may be garbled (port 99999, broken brackets): OtsError, never a crash."""
+    try:
+        parts = urlsplit(url)
+        return parts.scheme, (parts.hostname or ""), parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise OtsError(f"malformed calendar URL {url[:80]!r}: {exc}") from exc
+
+
+def stamp(digest: bytes, calendars: Sequence[str] = DEFAULT_CALENDARS, post: Post = http_post,
+          min_ok: int = 2) -> Tuple[Timestamp, List[OtsError]]:
+    """Submit a blinded commitment to all calendars at once. Returns the proof and per-calendar errors.
+
+    Every answer is kept (more calendars, a sturdier proof) and merged in the calendars' order, so the proof's
+    bytes do not depend on which calendar answered first. Each request keeps its own 20 s timeout."""
     root = Timestamp(digest)
     commitment = root.add_op((OP_APPEND, os.urandom(16))).add_op((OP_SHA256, None))
-    errors: List[str] = []
+    urls = [calendar.rstrip("/") for calendar in calendars]
+
+    def ask(url: str) -> Timestamp:
+        body = post(url + "/digest", commitment.msg)
+        if not body:
+            raise OtsError(f"{url}: empty response")
+        reader = Reader(body)
+        answer = read_timestamp(reader, commitment.msg)
+        if not reader.at_end():
+            raise OtsError(f"{url}: trailing bytes in calendar response")
+        return answer
+
+    errors: List[OtsError] = []
     ok = 0
-    for calendar in calendars:
-        url = calendar.rstrip("/")
-        try:
-            body = post(url + "/digest", commitment.msg)
-            if not body:
-                raise OtsError("empty response")
-            reader = Reader(body)
-            answer = read_timestamp(reader, commitment.msg)
-            if not reader.at_end():
-                raise OtsError("trailing bytes in calendar response")
-            commitment.merge(answer)
-            ok += 1
-        except OtsError as exc:
-            errors.append(f"{url}: {exc}")
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        for future in [pool.submit(ask, url) for url in urls]:
+            try:
+                commitment.merge(future.result())
+                ok += 1
+            except OtsError as exc:
+                errors.append(exc)
     if ok < min_ok:
-        raise OtsError(f"only {ok} calendar(s) answered, need {min_ok}: " + "; ".join(errors))
+        raise CalendarsFailed(f"only {ok} calendar(s) answered, need {min_ok}: " + "; ".join(map(str, errors)), errors)
     return root, errors
 
 
-def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = CALENDAR_HOST_PATTERNS) -> Tuple[int, List[str]]:
+def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = CALENDAR_HOST_PATTERNS,
+            calendars: Sequence[str] = ()) -> Tuple[int, List[OtsError]]:
     """Replace pending attestations with complete Bitcoin paths where calendars have them.
 
-    Returns (upgraded count, per-calendar errors). One unreachable or misbehaving calendar never blocks
-    the others: proofs usually carry several pending attestations.
+    Only calendars on HTTPS hosts matching allowed_hosts are contacted, plus `calendars` (servers the user named,
+    matched exactly by scheme, host and port). Returns (upgraded count, per-calendar errors). One unreachable or
+    misbehaving calendar never blocks the others: proofs usually carry several pending attestations.
     """
+    named = {_origin(url) for url in calendars}
     upgraded = 0
-    errors: List[str] = []
+    errors: List[OtsError] = []
     for node in list(ts.walk()):
         for attestation in list(node.attestations):
             if attestation.tag != TAG_PENDING:
                 continue
             try:
                 uri = attestation.uri().rstrip("/")
-                host = urlsplit(uri).hostname or ""
-                if not any(fnmatch.fnmatchcase(host, pattern) for pattern in allowed_hosts):
+                origin = _origin(uri)
+                listed = origin[0] == "https" and any(fnmatch.fnmatchcase(origin[1], pattern)
+                                                      for pattern in allowed_hosts)
+                if not listed and origin not in named:
                     raise OtsError(f"calendar not in allow-list: {uri}")
                 body = get(f"{uri}/timestamp/{node.msg.hex()}")
                 if body is None:
@@ -365,13 +430,21 @@ def upgrade(ts: Timestamp, get: Get = http_get, allowed_hosts: Sequence[str] = C
                 if not reader.at_end():
                     raise OtsError(f"{uri}: trailing bytes in calendar response")
             except OtsError as exc:
-                errors.append(str(exc))
+                errors.append(exc)
                 continue
             if any(a.tag == TAG_BITCOIN for _, a in answer.all_attestations()):
                 node.merge(answer)
                 node.attestations.remove(attestation)
                 upgraded += 1
     return upgraded, errors
+
+
+def tls_skipped(errors: Sequence[OtsError]) -> List[str]:
+    """Calendar hosts lost to a failed TLS handshake when this Python is built on LibreSSL (Apple's
+    /usr/bin/python3), which cannot speak TLS 1.3; empty elsewhere."""
+    if not ssl.OPENSSL_VERSION.startswith("LibreSSL"):
+        return []
+    return sorted({error.host for error in errors if isinstance(error, TlsError)})
 
 
 def _block_hash_at(base: str, height: int) -> str:

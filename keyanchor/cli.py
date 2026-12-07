@@ -13,7 +13,7 @@ import time
 from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from . import __version__, forge, headers, history, keys, ots, render, unlock
+from . import __version__, forge, headers, history, keys, ots, render, tsa, unlock
 from .canon import canonical
 from .github import GithubError, fetch_keys
 from .gitmanifest import GitError, file_digest, tree_manifest
@@ -21,17 +21,17 @@ from .prompt import Cancelled, ask
 from .ssh import (CLASSICAL_KEY_TYPES, EXPERIMENTAL_PQ_KEY_TYPE, PQ_KEY_TYPES, SshError, generate_pq_key, key_type,
                   parse_public_key, public_key_of, sign)
 from .ssh import verify as ssh_verify
-from .store import MAX_BUNDLE, SCHEMA, Store, make_bundle, namespace, unpack_bundle
-from .verify import (EXIT_CODES, PENDING, REFUTED, UNVERIFIABLE, VERIFIED, Report, check_subjects, format_report,
-                     verify_store, worst)
+from .store import MAX_BUNDLE, SCHEMA, Loaded, Store, make_bundle, namespace, unpack_bundle, write_bundle
+from .verify import (EXIT_CODES, PENDING, PROVISIONAL, REFUTED, UNVERIFIABLE, VERIFIED, Report, check_subjects,
+                     format_report, verify_store, worst)
 
 
 class CliError(Exception):
     pass
 
 
-HANDLED_ERRORS = (CliError, SshError, GithubError, GitError, ots.OtsError, unlock.UnlockError, FileExistsError,
-                  ValueError)
+HANDLED_ERRORS = (CliError, SshError, GithubError, GitError, ots.OtsError, unlock.UnlockError, tsa.TsaError,
+                  FileExistsError, ValueError)
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
@@ -92,16 +92,69 @@ NEXT_AFTER_STAMP = "next: commit .keyanchor/ · `keyanchor upgrade` in a few hou
 
 
 def _write_and_stamp(store: Store, statement: dict, signers: Dict[str, str], no_stamp: bool,
-                     agents: Optional[Dict[str, str]] = None, hints: bool = True) -> str:
-    """hints=False: the guided setup prints its own single next step."""
+                     agents: Optional[Dict[str, str]] = None, hints: bool = True,
+                     calendars: Optional[Sequence[str]] = None, time_servers: Sequence[str] = ()) -> str:
+    """hints=False: the guided setup prints its own single next step. calendars: as for _stamp."""
     address = store.write(statement, _signed(statement, signers, agents))
-    render.say(sys.stdout, VERIFIED, f"signed {statement['type']} {address[:12]} · {SIGNED_BY[statement['type']]}")
-    if not no_stamp and _stamp(store, [address]):
+    try:
+        render.say(sys.stdout, VERIFIED, f"signed {statement['type']} {address[:12]} · {SIGNED_BY[statement['type']]}")
+        failed = not no_stamp and _stamp(store, [address], calendars)
+        if not no_stamp:  # a time server is extra evidence: it never holds up the Bitcoin timestamp
+            for url in time_servers:
+                _time_stamp(store, address, url)
+    finally:
+        write_bundle(store)
+    if failed:
         raise CliError("signed but not timestamped; run `keyanchor stamp` later")
     render.say(sys.stdout, None, f"saved {_home(os.path.join(store.dir, address[:12]))}…")
     if hints and not no_stamp:
         render.say(sys.stdout, None, NEXT_AFTER_STAMP)
     return address
+
+
+def _time_servers(args: argparse.Namespace) -> List[str]:
+    """--tsa URLs, else KEYANCHOR_TSA (space-separated). The guided setup and Finder pass no --tsa: the variable."""
+    urls = getattr(args, "tsa", None) or os.environ.get("KEYANCHOR_TSA", "").split()
+    return [tsa.check_url(url) for url in urls]  # refuse a plain-http URL before anything is signed
+
+
+def _time_stamp(store: Store, address: str, url: str, held: Sequence[str] = ()) -> Optional[str]:
+    """Ask one time server for a token; warn (never fail) when it cannot give one. Returns the server's id; a token
+    whose server is in `held` (this statement's tokens) is a duplicate and not stored."""
+    host = urlsplit(url).hostname or url
+    try:
+        token = tsa.request_token(url, bytes.fromhex(address))
+    except tsa.TsaError as exc:
+        render.say(sys.stderr, UNVERIFIABLE, f"{address[:12]} no time-stamp token from {host}: {exc}")
+        return None
+    if token.signer_id not in held:
+        store.write_token(address, token.raw)
+        render.say(sys.stdout, PROVISIONAL, f"time-stamped by {token.signer} ({token.algorithm_name}) · "
+                                            f"{render.utc(token.gen_time)}")
+    return token.signer_id
+
+
+def _add_tokens(store: Store, items: List[Loaded], url: str) -> bool:
+    """Give every statement a token from this server unless it holds one already. Which tokens are this server's is
+    known after its first answer, so statements without any token go first. False when the server failed."""
+    server: Optional[str] = None
+    added = 0
+    for item in sorted(items, key=lambda it: (bool(it.tokens), it.address)):
+        held = []
+        for name, raw in item.tokens.items():
+            try:
+                held.append(tsa.parse_token(raw).signer_id)
+            except tsa.TsaError as exc:  # a planted or broken file: never stops stamping, never counts
+                render.say(sys.stderr, UNVERIFIABLE, f"{item.address[:12]} ignoring time-stamp token {name[65:81]}: {exc}")
+        if server is not None and server in held:
+            continue
+        server = _time_stamp(store, item.address, url, held)
+        if server is None:
+            return False  # down or refusing: do not ask again for every statement
+        added += server not in held
+    if not added:
+        render.say(sys.stdout, VERIFIED, f"every statement already has a time-stamp token from {urlsplit(url).hostname}")
+    return True
 
 
 def _home(path: str) -> str:
@@ -121,19 +174,44 @@ def _key_saved(path: str, hints: bool = True) -> None:
         render.say(sys.stdout, None, f"next: `{backup}`; without a copy you can never rotate or revoke")
 
 
-def _stamp(store: Store, addresses: List[str]) -> int:
-    """Stamp each address independently; return how many failed."""
+CALENDARS_ENV = "KEYANCHOR_CALENDARS"
+
+
+def _calendars(args: Optional[argparse.Namespace] = None) -> List[str]:
+    """Calendar servers the user named: --calendar, else $KEYANCHOR_CALENDARS (comma-separated); [] means the
+    public ones. The guided setup and Finder call commands with arguments of their own, without --calendar."""
+    given = getattr(args, "calendar", None) or os.environ.get(CALENDARS_ENV, "").split(",")
+    return list(dict.fromkeys(ots.calendar_url(url) for url in given if url.strip()))
+
+
+def _tls_warning(errors: Sequence[ots.OtsError]) -> None:
+    """One line when Apple's Python lost calendars to TLS 1.3 (roadmap item 22): otherwise they vanish silently."""
+    hosts = ots.tls_skipped(errors)
+    if hosts:
+        render.say(sys.stderr, UNVERIFIABLE, f"Apple's Python cannot use TLS 1.3, so {', '.join(hosts)} "
+                                             f"{'was' if len(hosts) == 1 else 'were'} skipped; Homebrew's Python fixes "
+                                             "it (`brew install python`)")
+
+
+def _stamp(store: Store, addresses: List[str], calendars: Optional[Sequence[str]] = None) -> int:
+    """Stamp each address independently; return how many failed. calendars: the user's own servers, which replace
+    the public ones ([]: the public ones; None: $KEYANCHOR_CALENDARS, else the public ones)."""
+    chosen = list((_calendars() if calendars is None else calendars) or ots.DEFAULT_CALENDARS)
     failed = 0
-    total = len(ots.DEFAULT_CALENDARS)
+    lost: List[ots.OtsError] = []
     for address in addresses:
         try:
-            proof, errors = ots.stamp(bytes.fromhex(address))
-        except ots.OtsError as exc:
+            proof, errors = ots.stamp(bytes.fromhex(address), chosen, min_ok=min(2, len(chosen)))
+        except ots.CalendarsFailed as exc:
             render.say(sys.stderr, REFUTED, f"{address[:12]} not timestamped: {exc}")
+            lost += exc.errors
             failed += 1
             continue
+        lost += errors
         store.write_ots(address, ots.write_detached(proof))
-        render.say(sys.stdout, PENDING, f"timestamped · {total - len(errors)}/{total} Bitcoin calendars")
+        render.say(sys.stdout, PENDING, f"timestamped · {len(chosen) - len(errors)}/{len(chosen)} Bitcoin calendars")
+    _tls_warning(lost)
+    write_bundle(store)
     return failed
 
 
@@ -158,7 +236,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not args.classical and not args.github and not args.forge:
         raise CliError("give --github USER (or --forge https://HOST/USER) to find your key automatically, "
                        "or --classical KEY")
+    time_servers = _time_servers(args)
     published = _github_published(args) if args.github else []  # fail before creating a key
+    calendars = _calendars(args)
     forge_found = forge.fetch_keys(args.forge) if args.forge else None
     with tempfile.TemporaryDirectory() as tmp:
         agents: Dict[str, str] = {}
@@ -213,7 +293,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         if prompt:
             render.say(sys.stdout, None, prompt)
         _write_and_stamp(Store(args.dir), statement, {"classical": classical_path, "pq": args.pq}, args.no_stamp, agents,
-                         args.hints)
+                         args.hints, calendars, time_servers)
     if args.gen_pq:
         _key_saved(args.gen_pq, args.hints)
     return 0
@@ -281,6 +361,8 @@ def _pick_github_key(user: str, published: List[keys.GithubKeys]) -> keys.LocalK
 
 def cmd_rotate(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
+    calendars = _calendars(args)  # a mistyped URL fails before a new key is made
+    time_servers = _time_servers(args)
     old = _pq_key(args.old_pq)
     if args.gen_pq:
         generate_pq_key(args.gen_pq, comment=args.comment or "keyanchor")
@@ -294,7 +376,8 @@ def cmd_rotate(args: argparse.Namespace) -> int:
         "schema": SCHEMA, "type": "rotation", "created_at": int(time.time()),
         "predecessor": _find_holder(store, old), "pq_key": new,
     }
-    _write_and_stamp(store, statement, {"predecessor": args.old_pq, "self": args.new_pq}, args.no_stamp, hints=args.hints)
+    _write_and_stamp(store, statement, {"predecessor": args.old_pq, "self": args.new_pq}, args.no_stamp, hints=args.hints,
+                     calendars=calendars, time_servers=time_servers)
     if args.gen_pq:
         _key_saved(args.gen_pq, args.hints)
     return 0
@@ -302,16 +385,21 @@ def cmd_rotate(args: argparse.Namespace) -> int:
 
 def cmd_revoke(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
+    calendars = _calendars(args)
+    time_servers = _time_servers(args)
     statement = {
         "schema": SCHEMA, "type": "revocation", "created_at": int(time.time()),
         "revokes": _find_holder(store, _pq_key(args.pq)), "reason": args.reason,
     }
-    _write_and_stamp(store, statement, {"authority": args.pq}, args.no_stamp, hints=args.hints)
+    _write_and_stamp(store, statement, {"authority": args.pq}, args.no_stamp, hints=args.hints, calendars=calendars,
+                     time_servers=time_servers)
     return 0
 
 
 def cmd_countersign(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
+    calendars = _calendars(args)
+    time_servers = _time_servers(args)  # before hashing a whole history
     items: List[dict] = []
     for ref in args.ref or []:
         commit, tree_sha256, count = tree_manifest(args.repo, ref)
@@ -329,24 +417,36 @@ def cmd_countersign(args: argparse.Namespace) -> int:
         "schema": SCHEMA, "type": "countersign", "created_at": int(time.time()),
         "signer": _find_holder(store, _pq_key(args.pq)), "items": items,
     }
-    _write_and_stamp(store, statement, {"signer": args.pq}, args.no_stamp, hints=args.hints)
+    _write_and_stamp(store, statement, {"signer": args.pq}, args.no_stamp, hints=args.hints, calendars=calendars,
+                     time_servers=time_servers)
     return 0
 
 
 def cmd_stamp(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
-    todo = [a for a, item in store.load_all().items() if item.ots is None and not item.problems]
+    time_servers = _time_servers(args)
+    items = [item for item in store.load_all().values() if not item.problems]
+    todo = [item.address for item in items if item.ots is None]
     if not todo:
-        render.say(sys.stdout, VERIFIED, "every statement already has a timestamp")
-    return EXIT_CODES["unverifiable"] if _stamp(store, todo) else 0
+        render.say(sys.stdout, VERIFIED, "every statement already has a Bitcoin timestamp")
+    try:
+        failed = _stamp(store, todo, _calendars(args))
+        for url in time_servers:  # after the Bitcoin calendars: a slow or failing time server never holds them up
+            failed += not _add_tokens(store, items, url)
+    finally:
+        write_bundle(store)
+    return EXIT_CODES[UNVERIFIABLE] if failed else 0
 
 
-def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
+def _upgrade_all(store: Store, loud: bool, calendars: Optional[Sequence[str]] = None) -> Tuple[int, int, int]:
     """Fetch Bitcoin proofs where calendars have them, and the anchoring blocks' headers for offline checks.
+    calendars: the user's own servers, asked besides the public ones (None: $KEYANCHOR_CALENDARS).
     Returns (anchored, still pending, newly anchored now)."""
+    own = _calendars() if calendars is None else calendars
     still_pending = anchored = fetched = 0
     header_of = ots.esplora_header(ots.DEFAULT_EXPLORER)
     header_errors: List[str] = []
+    lost: List[ots.OtsError] = []
     for address, item in store.load_all().items():
         if item.ots is None:
             if loud:
@@ -363,7 +463,8 @@ def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
             anchored += 1  # complete; leftover calendar promises add nothing
             _save_headers(store, proof, header_of, header_errors, loud)
             continue
-        upgraded, _ = ots.upgrade(proof)  # one calendar failing is normal; the others answer
+        upgraded, errors = ots.upgrade(proof, calendars=own)  # one calendar failing is normal; the others answer
+        lost += errors
         if upgraded:
             store.write_ots(address, ots.write_detached(proof))
             height = min(a.height() for _, a in proof.all_attestations() if a.tag == ots.TAG_BITCOIN)
@@ -376,9 +477,12 @@ def _upgrade_all(store: Store, loud: bool) -> Tuple[int, int, int]:
             still_pending += 1
             if loud:
                 render.say(sys.stdout, PENDING, f"{address[:12]} still waiting for Bitcoin")
+    if loud:
+        _tls_warning(lost)
     if header_errors and loud:  # never fatal: online checks do not need headers; the next upgrade retries
         render.say(sys.stderr, UNVERIFIABLE, f"block header not saved ({header_errors[0]}); `keyanchor upgrade` "
                                              "retries, only offline checks need it")
+    write_bundle(store)  # also for a store from before bundle.json existed: plain-file hosts serve it from now on
     return anchored, still_pending, fetched
 
 
@@ -410,7 +514,7 @@ def _save_headers(store: Store, proof: ots.Timestamp, header_of: ots.HeaderSourc
 
 def cmd_upgrade(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
-    _, still_pending, _ = _upgrade_all(store, loud=True)
+    _, still_pending, _ = _upgrade_all(store, loud=True, calendars=_calendars(args))
     if still_pending:
         render.say(sys.stdout, None, "next: run `keyanchor upgrade` again later")
         return EXIT_CODES["pending"]
@@ -735,9 +839,11 @@ def _current_passphrase(path: str) -> str:
 def cmd_bundle(args: argparse.Namespace) -> int:
     store = _open_store(args.dir)
     with open(args.output, "wb") as fh:
-        fh.write(make_bundle(store, with_headers=not args.v1))
+        fh.write(make_bundle(store, with_headers=not args.v1, with_tokens=not args.v1))
     count = len(store.addresses())
     extra = ", block headers (offline checks)" if store.header_names() and not args.v1 else ""
+    tokens = 0 if args.v1 else sum(1 for name in os.listdir(store.dir) if tsa.TOKEN_NAME.fullmatch(name))
+    extra += f", {tokens} time-stamp token{'s' * (tokens != 1)}" if tokens else ""
     render.say(sys.stdout, VERIFIED, f"wrote {args.output} · {count} statement{'s' * (count != 1)}, signatures, "
                                      f"Bitcoin proofs{extra}")
     render.say(sys.stdout, None, f"next: attach it to your release, e.g. `gh release upload v1.0 {args.output}`")
@@ -756,33 +862,106 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return _verify(args, unpack_bundle(data, tmp), os.path.basename(args.bundle))
 
 
-def _verify_online(store: Store, explorers: Optional[Sequence[str]]) -> Report:
+def _verify_online(store: Store, explorers: Optional[Sequence[str]], trust: Optional[tsa.Trust] = None) -> Report:
     """verify_store against block explorers that must agree (default: two independent ones), with a 'please
     wait' line: each block is a few seconds of HTTPS per explorer."""
     bases = list(explorers or ots.DEFAULT_EXPLORERS)
     names = [urlsplit(base).hostname or base for base in bases]
     with render.waiting(sys.stderr, f"checking Bitcoin blocks at {' and '.join(names)}"):
-        return verify_store(store, ots.agreeing([(name, ots.esplora_lookup(base)) for name, base in zip(names, bases)]))
+        return verify_store(store, ots.agreeing([(name, ots.esplora_lookup(base)) for name, base in zip(names, bases)]),
+                            trust)
+
+
+def _trusted_time_servers(args: argparse.Namespace) -> Optional[tsa.Trust]:
+    """--trust-tsa PEM files, else KEYANCHOR_TRUST_TSA (separated like PATH); None when the verifier trusts none."""
+    paths = getattr(args, "trust_tsa", None) or [p for p in os.environ.get("KEYANCHOR_TRUST_TSA", "").split(os.pathsep) if p]
+    if not paths:
+        return None
+    trust = tsa.load_trust(paths)
+    for note in trust.notes:  # stderr keeps json and markdown output clean
+        render.say(sys.stderr, UNVERIFIABLE, note)
+    if tsa.find_openssl()[0] is None:
+        render.say(sys.stderr, UNVERIFIABLE, tsa.find_openssl()[1])
+    return trust
+
+
+class _FetchedProofs(Store):
+    """A store as loaded once, with finished proofs fetched from the calendars held in memory: one verification
+    uses them, while the files (and a bundle) stay exactly as they are. Only `upgrade` writes proofs."""
+
+    def __init__(self, store: Store, loaded: Dict[str, Loaded]) -> None:
+        super().__init__(store.root)
+        self.loaded = loaded
+
+    def load(self, address: str, token_names: Optional[List[str]] = None) -> Loaded:
+        return self.loaded[address]
+
+
+def _promise_only(item: Loaded) -> Optional[ots.Timestamp]:
+    """The item's proof while it holds calendar promises only (nothing in Bitcoin yet), else None."""
+    if item.ots is None:
+        return None
+    try:
+        proof = ots.read_detached(item.ots)
+    except ots.OtsError:  # verification reports it
+        return None
+    tags = {attestation.tag for _, attestation in proof.all_attestations()}
+    return proof if proof.msg.hex() == item.address and ots.TAG_PENDING in tags and ots.TAG_BITCOIN not in tags else None
+
+
+def _fetch_finished(store: Store, calendars: Sequence[str]) -> Tuple[Store, List[str]]:
+    """Roadmap item 21: ask the calendars for the finished Bitcoin proof of each statement that is still a promise.
+    Returns the store to verify (fetched proofs in memory only) and the addresses whose proof was fetched."""
+    loaded = store.load_all()
+    promises = {address: proof for address, proof in ((a, _promise_only(item)) for a, item in loaded.items())
+                if proof is not None}
+    fetched: List[str] = []
+    lost: List[ots.OtsError] = []
+    if promises:
+        with render.waiting(sys.stderr, "asking the calendars for finished Bitcoin proofs"):
+            for address, proof in promises.items():
+                upgraded, errors = ots.upgrade(proof, calendars=calendars)
+                lost += errors
+                if upgraded:
+                    loaded[address].ots = ots.write_detached(proof)
+                    fetched.append(address)
+    _tls_warning(lost)
+    return _FetchedProofs(store, loaded), fetched
+
+
+def _fetched_notes(report: Report, fetched: Sequence[str]) -> List[str]:
+    return [f"{report.statements[address].type} {address[:12]}: finished Bitcoin proof fetched from the calendar for "
+            "this check only; the publisher should run `keyanchor upgrade` to store it" for address in fetched]
 
 
 def _verify(args: argparse.Namespace, store: Store, label: str) -> int:
     if not store.addresses():
         raise CliError(f"{label} holds no keyanchor statements")
-    report = verify_store(store, None) if args.offline else _verify_online(store, args.explorer)
+    trust = _trusted_time_servers(args)
+    fetched: List[str] = []
+    if args.offline:
+        report = verify_store(store, None, trust)
+    else:
+        if not args.no_fetch:
+            store, fetched = _fetch_finished(store, _calendars(args))
+        report = _verify_online(store, args.explorer, trust)
     subjects = check_subjects(report, args.file or [], args.ref or [], args.repo) if args.file or args.ref else []
     if args.history:
         with render.waiting(sys.stderr, "hashing every commit"):
             subjects += history.check(report, args.history, args.repo)
     overall = worst(report.overall, *(s.status for s in subjects))
     local = not args.bundle  # a downloaded bundle's reader cannot stamp the publisher's statements
+    notes = _fetched_notes(report, fetched)
     if args.format == "json":
-        print(render.as_json(report, subjects, overall, local))
+        print(render.as_json(report, subjects, overall, local, fetched))
     elif args.format == "markdown":
-        print(render.markdown(report, subjects, overall, local))
+        print(render.markdown(report, subjects, overall, local, notes))
     else:
         hint = render.NEXT_STEP_BUNDLE if args.bundle else args.next_step
         print(render.text(report, subjects, overall, label, render.use_color(sys.stdout), render.use_unicode(sys.stdout),
                           hint, local))
+        for note in notes:
+            render.say(sys.stdout, None, note)
     if args.details:
         print("\n" + format_report(report))
     if args.live_github:  # informational, never changes the verdict; stderr keeps json/markdown clean
@@ -818,7 +997,7 @@ typical flow:
   anyone, any time:
     keyanchor verify --ref v1.0
 
-exit codes: 0 verified, 1 refuted, 2 unverifiable or usage error, 3 pending
+exit codes: 0 verified, 1 refuted, 2 unverifiable or usage error, 3 pending, 4 provisional
 """
 # Each example: an optional "what it does:" line, then the command indented below it. No "#" comments:
 # a pasted comment breaks zsh, the default macOS shell.
@@ -840,7 +1019,11 @@ EXAMPLES = {
     "countersign": "keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --ref v1.0 --file dist/app.tar.gz\n"
                    "freeze every commit of a branch:\n"
                    "  keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --history main",
-    "stamp": "keyanchor stamp",
+    "stamp": "keyanchor stamp\n"
+             "with your own calendar server:\n"
+             "  keyanchor stamp --calendar https://ots.example.com\n"
+             "a time-stamp token from your own time server for every statement:\n"
+             "  keyanchor stamp --tsa http://127.0.0.1:3180/",
     "upgrade": "keyanchor upgrade && git commit -m 'keyanchor: bitcoin proofs' .keyanchor",
     "backup": "key text to the clipboard, to paste into any password manager:\n"
               "  keyanchor backup --copy\n"
@@ -877,7 +1060,9 @@ EXAMPLES = {
               "only your own Esplora server:\n"
               "  keyanchor verify --explorer http://mynode:3002/api\n"
               "a GitHub job summary:\n"
-              "  keyanchor verify --format markdown >> \"$GITHUB_STEP_SUMMARY\"",
+              "  keyanchor verify --format markdown >> \"$GITHUB_STEP_SUMMARY\"\n"
+              "count a time server you trust until Bitcoin confirms:\n"
+              "  keyanchor verify --trust-tsa tsa-root.pem",
 }
 
 
@@ -895,6 +1080,24 @@ def build_parser() -> argparse.ArgumentParser:
         examples = "examples:\n" + "\n".join(f"  {line}" for line in EXAMPLES[name].splitlines())
         return sub.add_parser(name, help=help_text, description=help_text[0].upper() + help_text[1:] + ".",
                               epilog=examples, parents=[common], formatter_class=argparse.RawDescriptionHelpFormatter)
+
+    def stamps_with(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--calendar", action="append", metavar="URL",
+                       help=f"calendar server to stamp with, repeatable; replaces the {len(ots.DEFAULT_CALENDARS)} "
+                            f"public calendars (default: ${CALENDARS_ENV}, comma-separated). https://HOST, or "
+                            "http://localhost:PORT for a server on this machine")
+
+    def fetches_from(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--calendar", action="append", metavar="URL",
+                       help="also fetch finished proofs from this calendar server, repeatable (default: "
+                            f"${CALENDARS_ENV}, comma-separated); the public calendars are always allowed")
+
+    def time_server(p: argparse.ArgumentParser, which: str = "") -> None:
+        p.add_argument("--tsa", action="append", metavar="URL",
+                       help=f"also get an RFC 3161 time-stamp token from this time server{which} (https://, or "
+                            "http:// to this computer; post-quantum signatures only); repeatable; default: "
+                            "$KEYANCHOR_TSA, space-separated. Verifiers who trust it see a provisional result "
+                            "until Bitcoin confirms. The server sees the statement's 32-byte address")
 
     p = add("setup", "guided setup, then a menu: status, releases, backup, Touch ID, replace or revoke your key")
     p.set_defaults(func=cmd_setup)
@@ -918,6 +1121,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "or auto: signing keys first, then login keys")
     p.add_argument("--claim", action="append", metavar="NAME=VALUE", help="extra identity claim, e.g. dns=_keyanchor.example.com")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
+    stamps_with(p)
+    time_server(p)
     p.set_defaults(func=cmd_init, banner=True, hints=True)
 
     p = add("rotate", "hand authority from your post-quantum key to a new one")
@@ -926,6 +1131,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gen-pq", metavar="PATH", help="generate the new key at PATH")
     p.add_argument("--comment", help="comment for a generated key")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
+    stamps_with(p)
+    time_server(p)
     p.set_defaults(func=cmd_rotate, hints=True)
 
     p = add("revoke", "end a post-quantum key's authority")
@@ -933,6 +1140,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", default="unspecified",
                    help="short reason stored in the revocation, e.g. compromised, lost or superseded")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
+    stamps_with(p)
+    time_server(p)
     p.set_defaults(func=cmd_revoke, hints=True)
 
     p = add("countersign", "vouch for git trees, whole commit histories and release files")
@@ -943,12 +1152,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="every commit reachable from this git ref, in one SHA-256 digest; repeatable")
     p.add_argument("--repo", default=".", help="repository for --ref and --history (default .)")
     p.add_argument("--no-stamp", action="store_true", help="sign only; timestamp later with `stamp`")
+    stamps_with(p)
+    time_server(p)
     p.set_defaults(func=cmd_countersign, hints=True)
 
-    p = add("stamp", "timestamp statements that never reached a calendar")
+    p = add("stamp", "timestamp statements that never reached a calendar; with --tsa, also at a time server")
+    stamps_with(p)
+    time_server(p, " for every statement that has none from this server yet")
     p.set_defaults(func=cmd_stamp)
 
     p = add("upgrade", "fetch the Bitcoin proofs for pending timestamps")
+    fetches_from(p)
     p.set_defaults(func=cmd_upgrade)
 
     p = add("backup", "back up your post-quantum key: as text for any password manager, or to a folder")
@@ -981,7 +1195,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("bundle", "write the whole proof into one file to attach to a release")
     p.add_argument("-o", "--output", default="keyanchor-bundle.json", help="bundle file (default keyanchor-bundle.json)")
     p.add_argument("--v1", action="store_true",
-                   help="old format without block headers, for verifiers older than 0.2.0 (no offline Bitcoin check)")
+                   help="old format without block headers and time-stamp tokens, for verifiers older than 0.2.0 "
+                        "(no offline Bitcoin check)")
     p.set_defaults(func=cmd_bundle)
 
     p = add("verify", "check signatures, anchors, key chain and content")
@@ -1000,6 +1215,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=("text", "markdown", "json"), default="text",
                    help="text for people (default), markdown for GitHub job summaries, json for scripts")
     p.add_argument("--details", action="store_true", help="also print the per-statement technical report")
+    fetches_from(p)
+    p.add_argument("--no-fetch", action="store_true",
+                   help="do not ask the calendars for finished proofs of pending statements (online checks ask them "
+                        "and use what they get for this check only, never writing it)")
+    p.add_argument("--trust-tsa", action="append", metavar="PEM",
+                   help="trust time-stamp tokens that lead to this certificate (a time server's root or intermediate, "
+                        "PEM, post-quantum keys only); repeatable; default: $KEYANCHOR_TRUST_TSA, separated by "
+                        f"'{os.pathsep}'. Statements still waiting for Bitcoin then count as provisional where no "
+                        "order of key events depends on them. Needs OpenSSL 3.5 or newer")
     p.set_defaults(func=cmd_verify, next_step=render.NEXT_STEP)
     return parser
 

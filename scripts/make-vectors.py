@@ -4,8 +4,9 @@
 Every case is a release bundle plus the verdict SPEC §5–§8 requires for it. The expected verdicts below
 are written by hand from the spec; the script refuses to write a case on which this implementation
 disagrees. Chain cases use throwaway keys and synthetic anchors on a small stand-in chain; offline cases use
-this repository's own real proofs and Bitcoin block headers. Needs ssh-keygen with mldsa44-ed25519
-(OpenSSH >= 10.6). Keys are new on every run, so regenerating rewrites every chain case."""
+this repository's own real proofs and Bitcoin block headers; time-server cases (SPEC §5.2) use throwaway
+ML-DSA-65 and ECDSA time servers. Needs ssh-keygen with mldsa44-ed25519 (OpenSSH >= 10.6) and OpenSSL >= 3.5.
+Keys are new on every run, so regenerating rewrites every chain case."""
 import base64
 import hashlib
 import json
@@ -18,11 +19,12 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from keyanchor import ots  # noqa: E402
+from keyanchor import ots, tsa  # noqa: E402
 from keyanchor.canon import canonical, content_address  # noqa: E402
 from keyanchor.difficulty import BITS, FIRST_PERIOD  # noqa: E402
 from keyanchor.ssh import sign, ssh_keygen  # noqa: E402
 from keyanchor.store import ROLES, Store, make_bundle, namespace  # noqa: E402
+from tests.tsa_fixture import OPENSSL, ClassicalServer, Server  # noqa: E402
 from tests.vectors import run_case  # noqa: E402
 
 OUT = os.path.join(ROOT, "spec", "vectors")
@@ -104,7 +106,8 @@ class Builder:
                 if (address, suffix) not in drop:
                     files[address + suffix] = data
         files.update(replace or {})
-        doc = {"format": "keyanchor-bundle/v1",
+        tokens = any(name.endswith(".tsr") for name in files)
+        doc = {"format": "keyanchor-bundle/v3" if tokens else "keyanchor-bundle/v1",
                "files": {name: base64.b64encode(data).decode("ascii") for name, data in sorted(files.items())}}
         return json.dumps(doc, indent=1, sort_keys=True).encode("ascii") + b"\n"
 
@@ -118,12 +121,14 @@ def flip(data: bytes, index: int) -> bytes:
 
 
 def write_case(name: str, description: str, bundle: bytes, expected: dict, mode: str = "chain",
-               chain: dict = None, subjects: list = None) -> None:
+               chain: dict = None, subjects: list = None, trust_tsa: list = None) -> None:
     case = {"description": description, "mode": mode, "subjects": subjects or [], "expected": expected}
     if mode == "chain":
         case["chain"] = {str(h): root for h, root in sorted((chain or {}).items())}
     else:
         case["difficulty"] = {str(FIRST_PERIOD + i): bits for i, bits in enumerate(BITS)}
+    if trust_tsa is not None:
+        case["trust_tsa"] = trust_tsa
     with tempfile.TemporaryDirectory() as tmp:
         problems = run_case(case, bundle, tmp)
     if problems:
@@ -316,11 +321,111 @@ def offline_cases() -> None:
                no_headers, undecided, mode="offline", subjects=trees)
 
 
+def tsa_cases(b: Builder) -> None:
+    """SPEC §5.2: tokens from a throwaway ML-DSA-65 time server the case trusts (trust_tsa), another one it does
+    not, and an ECDSA one."""
+    if OPENSSL is None:
+        raise SystemExit(tsa.find_openssl()[1])
+    app = b"release v1.0\n"
+    subject = {"kind": "file", "sha256": hashlib.sha256(app).hexdigest()}
+    c1, c2, p1, p2, p3 = (b.pub(n) for n in ("c1", "c2", "p1", "p2", "p3"))
+    trusted = Server(os.path.join(b.tmp, "tsa-trusted"), "Vector TSA")
+    other = Server(os.path.join(b.tmp, "tsa-other"), "Other TSA")
+    classical = ClassicalServer(os.path.join(b.tmp, "tsa-classical"), "Classical TSA")
+    pem = {}
+    for server in (trusted, other, classical):
+        with open(server.root) as fh:
+            pem[server] = fh.read()
+
+    def stamp(address: str, server=trusted) -> str:
+        raw = server.token(address)
+        name = tsa.token_name(address, raw)
+        b.files[address][name[64:]] = raw
+        return name
+
+    # claims keep these statements apart from the chain cases' ones (same keys, other addresses)
+    bind = b.statement({"type": "binding", "classical_key": c2, "pq_key": p2, "claims": {"case": "time server"}},
+                       {"classical": "c2", "pq": "p2"})
+    b.pend(bind)
+    sign = b.statement({"type": "countersign", "signer": bind, "items": [file_item(app)]}, {"signer": "p2"})
+    b.pend(sign)
+    bind_token = stamp(bind)
+    stamp(sign)
+    pair = b.bundle([bind, sign])
+    write_case("25-tsa-provisional", "A binding and its countersignature wait for Bitcoin; each carries an ML-DSA-65 "
+               "token from a time server the verifier trusts, and nothing else names the binding: both are "
+               "provisional.", pair, {"overall": "provisional", "countersigns": {sign: "provisional"},
+                                     "subjects": ["provisional"]},
+               chain=b.chain, subjects=[subject], trust_tsa=[pem[trusted]])
+    write_case("26-tsa-not-trusted", "The same bundle, but the verifier trusts no time server: tokens change "
+               "nothing.", pair, {"overall": P, "countersigns": {sign: P}, "subjects": [P]}, chain=b.chain,
+               subjects=[subject])
+    write_case("27-tsa-other-root", "The same bundle; the verifier trusts only another time server's root.", pair,
+               {"overall": P, "countersigns": {sign: P}, "subjects": [P]}, chain=b.chain, subjects=[subject],
+               trust_tsa=[pem[other]])
+
+    raw = b.files[bind][bind_token[64:]]
+    signed = tsa.parse_token(raw).tst_info
+    tampered = flip(raw, raw.find(signed) + len(signed) - 1)  # the last byte of the signed nonce
+    write_case("28-tsa-tampered-token", "The binding's token has one changed byte in its signed content (and a file "
+               "name matching the changed bytes): its signature fails, so it is ignored and the binding stays "
+               "pending, never refuted.",
+               b.bundle([bind], drop=((bind, bind_token[64:]),), replace={tsa.token_name(bind, tampered): tampered}),
+               {"overall": P, "countersigns": {}, "subjects": []}, chain=b.chain, trust_tsa=[pem[trusted]])
+
+    ecdsa = tsa.token_of_response(classical.post("", tsa.build_request(bytes.fromhex(bind), 1)))
+    write_case("29-tsa-classical-token", "The binding's only token is signed with ECDSA by a time server whose root "
+               "the verifier lists: classical signatures and certificates never count.",
+               b.bundle([bind], drop=((bind, bind_token[64:]),), replace={tsa.token_name(bind, ecdsa): ecdsa}),
+               {"overall": P, "countersigns": {}, "subjects": []}, chain=b.chain,
+               trust_tsa=[pem[classical], pem[trusted]])
+
+    rival = b.statement({"type": "binding", "classical_key": c2, "pq_key": p3, "claims": {"case": "time server"}},
+                        {"classical": "c2", "pq": "p3"})
+    b.pend(rival)
+    stamp(rival)
+    write_case("30-tsa-conflicting-bindings", "Two bindings of the same classical key wait for Bitcoin, both with "
+               "trusted tokens: which one is earliest only Bitcoin decides, so the chain stays pending.",
+               b.bundle([bind, rival]), {"overall": P, "countersigns": {}, "subjects": []}, chain=b.chain,
+               trust_tsa=[pem[trusted]])
+
+    root = b.statement({"type": "binding", "classical_key": c1, "pq_key": p1, "claims": {"case": "time server"}},
+                       {"classical": "c1", "pq": "p1"})
+    b.anchor(root, 900700)
+    stamp(root)
+    anchored_sign = b.statement({"type": "countersign", "signer": root, "items": [file_item(app)]}, {"signer": "p1"})
+    b.anchor(anchored_sign, 900710)
+    stamp(anchored_sign)
+    write_case("31-tsa-anchored-stays-verified", "Binding and countersignature are in Bitcoin and carry trusted "
+               "tokens: Bitcoin decides, the tokens are extra evidence.", b.bundle([root, anchored_sign]),
+               {"overall": V, "countersigns": {anchored_sign: V}, "subjects": [V]}, chain=b.chain,
+               subjects=[subject], trust_tsa=[pem[trusted]])
+
+    later = b.statement({"type": "countersign", "signer": root, "items": [file_item(b"release v1.1\n")]},
+                        {"signer": "p1"})
+    b.pend(later)
+    stamp(later)
+    write_case("32-tsa-countersign-provisional", "The binding is in Bitcoin; a later countersignature waits for it "
+               "with a trusted token: provisional.", b.bundle([root, later]),
+               {"overall": "provisional", "countersigns": {later: "provisional"}, "subjects": []}, chain=b.chain,
+               trust_tsa=[pem[trusted]])
+
+    rotation = b.statement({"type": "rotation", "predecessor": root, "pq_key": p3}, {"predecessor": "p1", "self": "p3"})
+    b.pend(rotation)
+    stamp(rotation)
+    write_case("33-tsa-rotation-stays-pending", "A rotation and a countersignature by the old key wait for Bitcoin, "
+               "both with trusted tokens: their order decides the countersignature, so neither is provisional.",
+               b.bundle([root, rotation, later]), {"overall": P, "countersigns": {later: P}, "subjects": []},
+               chain=b.chain, trust_tsa=[pem[trusted]])
+
+
 def main() -> None:
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(OUT)
     with tempfile.TemporaryDirectory() as tmp:
-        chain_cases(Builder(tmp))
+        builder = Builder(tmp)
+        chain_cases(builder)
+        tsa_cases(builder)
     offline_cases()
     print(f"wrote {len(os.listdir(OUT))} cases to {os.path.relpath(OUT, ROOT)}")
 

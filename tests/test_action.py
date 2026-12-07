@@ -19,7 +19,8 @@ class ActionMetadataTest(unittest.TestCase):
 class ActionScriptTest(unittest.TestCase):
     """scripts/action-verify.sh with a stand-in keyanchor that records its arguments."""
 
-    def run_action(self, explorer, offline="false"):
+    def run_action(self, explorer, offline="false", exit_code=0, fail_on_pending="false", trust=""):
+        """Returns (keyanchor's arguments, the step's exit code, its status output)."""
         import json
         import subprocess
         import tempfile
@@ -28,25 +29,33 @@ class ActionScriptTest(unittest.TestCase):
             os.makedirs(os.path.join(d, "bin"))
             fake = os.path.join(d, "bin", "keyanchor")
             with open(fake, "w") as fh:
-                fh.write("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[0] + '.args', 'w'))\nprint('ok')\n")
+                fh.write("import json, sys\njson.dump(sys.argv[1:], open(sys.argv[0] + '.args', 'w'))\nprint('ok')\n"
+                         f"sys.exit({exit_code})\n")
             env = dict(os.environ, GITHUB_ACTION_PATH=d, KA_DIR=".keyanchor", KA_REFS="", KA_FILES="",
-                       KA_EXPLORER=explorer, KA_FAIL_ON_PENDING="false", KA_OFFLINE=offline,
+                       KA_EXPLORER=explorer, KA_FAIL_ON_PENDING=fail_on_pending, KA_OFFLINE=offline,
+                       KA_TRUST_TSA=trust,
                        GITHUB_STEP_SUMMARY=os.path.join(d, "summary"), GITHUB_OUTPUT=os.path.join(d, "output"))
-            subprocess.run(["bash", os.path.join(root, "scripts", "action-verify.sh")], env=env, check=True,
-                           capture_output=True)
-            with open(fake + ".args") as fh:
-                return json.load(fh)
+            proc = subprocess.run(["bash", os.path.join(root, "scripts", "action-verify.sh")], env=env,
+                                  capture_output=True)
+            with open(fake + ".args") as fh, open(os.path.join(d, "output")) as out:
+                return json.load(fh), proc.returncode, out.read().strip()
 
     def test_explorer_lines_become_explorer_flags(self):
-        self.assertNotIn("--explorer", self.run_action(""))  # empty: keyanchor's two default explorers
-        args = self.run_action("https://a.example/api\n\n  https://b.example/api \r\n")
+        self.assertNotIn("--explorer", self.run_action("")[0])  # empty: keyanchor's two default explorers
+        args = self.run_action("https://a.example/api\n\n  https://b.example/api \r\n")[0]
         self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--explorer"],
                          ["https://a.example/api", "https://b.example/api"])
 
     def test_offline_checks_stored_headers_and_never_asks_an_explorer(self):
-        args = self.run_action("https://a.example/api", offline="true")
+        args = self.run_action("https://a.example/api", offline="true")[0]
         self.assertIn("--offline", args)
         self.assertNotIn("--explorer", args)
+
+    def test_provisional_passes_like_pending_unless_pending_fails(self):
+        args, code, status = self.run_action("", exit_code=4, trust=".keyanchor/tsa-root.pem\r\n\n")
+        self.assertEqual([args[i + 1] for i, a in enumerate(args) if a == "--trust-tsa"], [".keyanchor/tsa-root.pem"])
+        self.assertEqual((code, status), (0, "status=provisional"))
+        self.assertEqual(self.run_action("", exit_code=4, fail_on_pending="true")[1:], (4, "status=provisional"))
 
 
 FAKE_KEYANCHOR = """import os, sys

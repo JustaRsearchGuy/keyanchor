@@ -14,7 +14,7 @@ from unittest import mock
 
 from keyanchor import cli, forge, headers, keys, ots, render, unlock
 from keyanchor.canon import canonical, content_address
-from keyanchor.store import BundleError, Store, unpack_bundle
+from keyanchor.store import BundleError, Store, make_bundle, unpack_bundle
 from keyanchor.ssh import ssh_keygen
 from keyanchor.verify import check_subjects, verify_store
 from tests.test_gitmanifest import git
@@ -455,6 +455,34 @@ class FlowTest(unittest.TestCase):
             report = verify_store(unpack_bundle(data, elsewhere), lambda h: self.blocks[h])
             (subject,) = check_subjects(report, [artifact], [], ".")
         self.assertEqual((report.overall, report.countersigns[signed], subject.status), ("verified",) * 3)
+
+    def test_store_changes_rewrite_bundle_json_and_verify_never_reads_or_writes_it(self):
+        path = os.path.join(self.store_dir, "bundle.json")
+
+        def bundle():
+            with open(path, "rb") as fh:
+                return fh.read()
+        binding = self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        self.assertEqual(bundle(), make_bundle(self.store))
+        self.assertEqual(json.loads(bundle())["format"], "keyanchor-bundle/v1")
+        self.anchor(binding, 100)  # as a calendar would: the copy is stale until a command changes the store
+        self.explorer_headers = {h: self.header_for(h) for h in self.blocks}
+        self.assertEqual(self._upgrade()[0], 0)
+        self.assertEqual(bundle(), make_bundle(self.store))
+        self.assertEqual(json.loads(bundle())["format"], "keyanchor-bundle/v2")  # with the block header now
+        inode = os.stat(path).st_ino
+        self.assertEqual(self._upgrade()[0], 0)
+        self.assertEqual(os.stat(path).st_ino, inode)  # nothing changed: not rewritten, no diff to commit
+        signed = self.new_statement("countersign", "--pq", self.pq1, "--file", self.classical + ".pub")
+        self.assertIn(f"{signed}.json", json.loads(bundle())["files"])
+        self.anchor(signed, 200)
+        self.store_headers()
+        with open(path, "wb") as fh:
+            fh.write(b"not a bundle")
+        with self.offline_pow():
+            code, out = self.run_cli("verify", "--offline")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(bundle(), b"not a bundle")
 
     def test_missing_files_give_a_message_not_a_traceback(self):
         missing = os.path.join(self.tmp.name, "nope.json")

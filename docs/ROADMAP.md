@@ -15,8 +15,8 @@ signing key.
 | 5 | First real-world anchors and a 0.1.0 release | ✅ binding in block 978,942; v0.1.0 countersigned in block 978,999, v0.1.1 in block 979,031 |  |
 | 6 | `pipx install keyanchor` from PyPI with signed provenance, `brew install JustaRsearchGuy/tap/keyanchor` | ✅ shipped with 0.1.0 |  |
 | 7 | An independent second implementation that passes the same verdicts | ⏳ test vectors ready: `spec/vectors/` (SPEC §11) | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
-| 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ⏳ | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
-| 9 | Optional extra timestamp from a post-quantum time server the user chooses | 💡 on demand | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
+| 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ✅ 0.3.0: [check page](https://justarsearchguy.github.io/keyanchor/) for `owner/repo` or a dropped file | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
+| 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
 | 10 | Post-quantum key in hardware (Secure Enclave via `ssh-mldsa87-p384`, later security keys), moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | ✅ 0.2.0: `keyanchor unlock on` | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
 | 12 | keyanchor for Mac: a small separate app combining 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications) on top of the same CLI | 💡 after 0.2.0, on demand | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
@@ -28,9 +28,9 @@ signing key.
 | 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile | [#10](https://github.com/JustaRsearchGuy/keyanchor/issues/10) |
 | 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | ✅ 0.2.0: `countersign --history` / `verify --history` | [#6](https://github.com/JustaRsearchGuy/keyanchor/issues/6) |
 | 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | ✅ 0.2.0: `init --forge https://HOST/YOUR_USERNAME` | [#8](https://github.com/JustaRsearchGuy/keyanchor/issues/8) |
-| 21 | `verify` fetches finished Bitcoin proofs itself, so a downloaded bundle does not stay pending until its publisher updates it | 📋 planned for 0.3 |  |
-| 22 | Faster stamping: ask the calendars in parallel; warn when Python cannot reach all of them | 📋 planned for 0.3 |  |
-| 23 | Fast anchor: your own Bitcoin transaction instead of the free calendars, about 10 minutes for a small fee | 💡 on demand |  |
+| 21 | `verify` fetches finished Bitcoin proofs itself, so a downloaded bundle does not stay pending until its publisher updates it | ✅ 0.3.0: `verify` asks the calendars, `--no-fetch` |  |
+| 22 | Faster stamping: ask the calendars in parallel; warn when Python cannot reach all of them | ✅ 0.3.0 |  |
+| 23 | Fast anchor: your own Bitcoin transaction instead of the free calendars, about 10 minutes for a small fee | ✅ 0.3.0: your own calendar server with `--calendar` sends the transactions |  |
 
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
@@ -43,19 +43,21 @@ until users ask for more than these.
 ## 9. Post-quantum time server (optional, extra evidence)
 
 Some organisations want a timestamp from a named authority next to the Bitcoin anchor, and want it
-instantly instead of after a few hours. keyanchor would accept one from **any server the user picks** that
-speaks the standards: RFC 3161 time-stamp tokens signed with ML-DSA as specified in RFC 9882.
+instantly instead of after a few hours. keyanchor accepts one from **any server the user picks** that
+speaks the standards: RFC 3161 time-stamp tokens signed with ML-DSA or SLH-DSA (`--tsa URL`).
 
-- Shown as extra evidence ("also timestamped by … at …"), never used to decide which binding was first:
-  a time server can backdate, Bitcoin cannot.
+- A verifier counts a token only when they trust its server (`verify --trust-tsa ROOT.pem`). The result is
+  then *provisional* until Bitcoin confirms, and only where no order of key events depends on it
+  (SPEC §5.2): a time server can backdate, Bitcoin cannot.
+- Once the Bitcoin proof exists, the token is extra evidence ("also timestamped by … at …").
 - Only post-quantum signed tokens count. Classical RSA or ECDSA time-stamps become forgeable on the same
   day as the keys keyanchor protects.
-- keyanchor itself will not run a public time server: verifiers would have to trust its operator, which
-  is weaker evidence than Bitcoin.
+- keyanchor itself does not run a public time server: verifiers would have to trust its operator.
+  `contrib/own-tsa` lets a company or a person run their own, free.
 
-Public post-quantum time-stamp authorities are still rare. This item starts when a user needs it and an
-officially supervised provider (for example a qualified trust service provider on an EU trusted list) issues
-post-quantum tokens.
+Public post-quantum time-stamp authorities are still rare. Once an officially supervised provider (for
+example a qualified trust service provider on an EU trusted list) issues post-quantum tokens, it works the
+same way, with no change to keyanchor.
 
 ## 10. Post-quantum key on a hardware device
 
@@ -200,18 +202,18 @@ signatures and the Bitcoin anchor.
 
 ## 21. Fetch finished proofs while verifying
 
-A fresh timestamp is a calendar's promise for the first hours. Today a recipient sees *pending* until the
-publisher runs `keyanchor upgrade` (or merges the automatic pull request of item 13) and publishes again.
-`verify` will ask the calendars for the finished proof itself, use it for that check only and never write
-it anywhere. The signatures are checked first, locally, so the answer "signatures valid, Bitcoin pending"
-stays instant.
+A fresh timestamp is a calendar's promise for the first hours. Before, a recipient saw *pending* until the
+publisher ran `keyanchor upgrade` (or merged the automatic pull request of item 13) and published again.
+Now `verify` asks the calendars for the finished proof itself, uses it for that check only and never writes
+it anywhere; the output asks the publisher to store it with `keyanchor upgrade`. `--no-fetch` turns it off.
+✅ 0.3.0.
 
 ## 22. Faster stamping
 
-`stamp` asks the four calendars one after another, which takes about 5 seconds, longer when one hangs. It
-will ask them in parallel and still keep every answer, because more calendars make the proof more robust.
-Apple's built-in Python 3.9 cannot open a TLS 1.3 connection, so it silently loses the busiest calendar;
-keyanchor will say so and suggest Homebrew's Python.
+`stamp` asked the four calendars one after another, longer when one hung. It now asks them in parallel and
+still keeps every answer, because more calendars make the proof more robust. Apple's built-in Python 3.9
+cannot open a TLS 1.3 connection, so it loses a calendar; keyanchor now says so in one line and suggests
+Homebrew's Python. ✅ 0.3.0.
 
 ## 23. Fast anchor
 
@@ -219,7 +221,8 @@ The free calendars bundle many timestamps into one Bitcoin transaction, which is
 hours. Users with a Bitcoin wallet could send their own transaction instead: about 10 minutes to the first
 block, for a fee of a few cents at today's rates. The result is a normal OpenTimestamps proof, so verifiers
 do not change and Bitcoin still decides. keyanchor would drive the user's wallet as an outside tool, the
-way it drives `ssh-keygen`, and never hold coins itself.
+way it drives `ssh-keygen`, and never hold coins itself. Possible today with the official calendar software:
+[your own calendar server](GUIDE.md#your-own-calendar-server) and `--calendar`.
 
 ## Not planned
 

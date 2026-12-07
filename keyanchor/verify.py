@@ -9,21 +9,23 @@ Rules (adapted from ERC-8373 to SSH keys):
 - A countersignature counts only if its signer was the in-force key at the countersignature's anchor.
 Order always uses the anchoring Bitcoin block height, never the self-declared created_at and never block
 header time (header times are not monotonic: a later block may carry an earlier timestamp).
+Time-stamp tokens from servers the verifier trusts (SPEC §5.2) can only make a statement that is still waiting
+for Bitcoin provisional, and only where no order between key events depends on it.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence
 
-from . import ots
+from . import ots, tsa
 from .gitmanifest import GitError, file_digest, tree_manifest
 from .ssh import CLASSICAL_KEY_TYPES, EXPERIMENTAL_PQ_KEY_TYPE, PQ_KEY_TYPES, SshError, key_type, parse_public_key
 from .ssh import verify as ssh_verify
 from .store import Loaded, Store, namespace
 
-VERIFIED, PENDING, UNVERIFIABLE, REFUTED = "verified", "pending", "unverifiable", "refuted"
-_RANK = {VERIFIED: 0, PENDING: 1, UNVERIFIABLE: 2, REFUTED: 3}
-EXIT_CODES = {VERIFIED: 0, REFUTED: 1, UNVERIFIABLE: 2, PENDING: 3}
+VERIFIED, PROVISIONAL, PENDING, UNVERIFIABLE, REFUTED = "verified", "provisional", "pending", "unverifiable", "refuted"
+_RANK = {VERIFIED: 0, PROVISIONAL: 1, PENDING: 2, UNVERIFIABLE: 3, REFUTED: 4}
+EXIT_CODES = {VERIFIED: 0, REFUTED: 1, UNVERIFIABLE: 2, PENDING: 3, PROVISIONAL: 4}
 
 
 @dataclass
@@ -33,10 +35,17 @@ class StatementResult:
     signatures: str = VERIFIED
     anchor: ots.AnchorResult = field(default_factory=lambda: ots.AnchorResult("missing"))
     notes: List[str] = field(default_factory=list)
+    tokens: List[tsa.TokenCheck] = field(default_factory=list)
+    provisional: bool = False  # waiting for Bitcoin, but a time server the verifier trusts vouches for it (§5.2)
 
     def refute(self, note: str) -> None:
         self.signatures = REFUTED
         self.notes.append(note)
+
+    def trusted_time(self) -> Optional[int]:
+        """Earliest time a server the verifier trusts put on this statement; None without such a token."""
+        times = [token.gen_time for token in self.tokens if token.status == tsa.TRUSTED and token.gen_time is not None]
+        return min(times) if times else None
 
 
 @dataclass
@@ -163,7 +172,22 @@ def _anchor_status(anchor: ots.AnchorResult) -> str:
             "refuted": REFUTED}.get(anchor.status, UNVERIFIABLE)
 
 
-def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementResult]) -> List[Chain]:
+def _waiting(result: StatementResult) -> bool:
+    """Valid signatures and a Bitcoin anchor that is only pending (not unverifiable, not refuted)."""
+    return result.signatures == VERIFIED and result.anchor.status != "anchored" and _anchor_status(result.anchor) == PENDING
+
+
+def _named_by_key_events(statements: Dict[str, Loaded], results: Dict[str, StatementResult]) -> set:
+    """Addresses that a rotation or revocation with valid signatures names, whatever its anchor: for these keys
+    the order of events matters, so a time server never decides anything about them (§5.2)."""
+    named = set()
+    for address, item in statements.items():
+        if results[address].signatures == VERIFIED and item.type in ("rotation", "revocation"):
+            named.add(item.statement["predecessor" if item.type == "rotation" else "revokes"])
+    return named
+
+
+def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementResult], named: set) -> List[Chain]:
     def usable(address: str) -> bool:
         r = results[address]
         return r.signatures == VERIFIED and r.anchor.status == "anchored"
@@ -199,6 +223,12 @@ def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementR
             chain.status = PENDING if any(unresolved(b.address) and _anchor_status(results[b.address].anchor) == PENDING
                                           for b in bindings) else UNVERIFIABLE
             chain.notes.append("no binding with a proven Bitcoin anchor yet")
+            only = results[bindings[0].address]
+            if chain.status == PENDING and len(bindings) == 1 and _waiting(only) and only.trusted_time() is not None \
+                    and only.address not in named:
+                chain.status = PROVISIONAL  # §5.2: the only binding for this key, no key events that need an order
+                only.provisional = True
+                chain.notes[-1] = "provisional: a time server you trust vouches for it until Bitcoin confirms it"
             continue
         first = anchored[0]
         if len(anchored) > 1 and height(anchored[1]) == height(first):
@@ -253,8 +283,29 @@ def _resolve_chains(statements: Dict[str, Loaded], results: Dict[str, StatementR
     return chains
 
 
-def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
-    """lookup=None: offline; anchors are then proven by the store's block headers where it has them."""
+def _provisional_countersign(item: Loaded, results: Dict[str, StatementResult], statements: Dict[str, Loaded],
+                             chains: List[Chain], named: set) -> bool:
+    """§5.2: a countersignature waiting for Bitcoin is provisional when a trusted server vouches for it, its signer is
+    a binding that is verified or provisional, that binding is the only one for its classical key, and no rotation or
+    revocation names it. Then the signer is the chain's only key, and only its holder can countersign: an earlier
+    or later Bitcoin anchor would change no one's authority."""
+    when = results[item.address].trusted_time()
+    signer = statements.get(str(item.statement.get("signer")))
+    if when is None or not _waiting(results[item.address]) or signer is None or signer.type != "binding" \
+            or results[signer.address].signatures != VERIFIED or signer.address in named:
+        return False
+    key = signer.statement["classical_key"]
+    if sum(1 for other in statements.values() if other.type == "binding" and not other.problems
+           and other.statement["classical_key"] == key and results[other.address].signatures == VERIFIED) != 1:
+        return False
+    if results[signer.address].provisional:
+        return results[signer.address].trusted_time() <= when  # type: ignore[operator]  # set when provisional
+    return any(chain.status == VERIFIED and [m.address for m in chain.members] == [signer.address] for chain in chains)
+
+
+def verify_store(store: Store, lookup: Optional[ots.BlockLookup], trust: Optional[tsa.Trust] = None) -> Report:
+    """lookup=None: offline; anchors are then proven by the store's block headers where it has them.
+    trust: certificates of time servers the verifier trusts (§5.2); None counts no time-stamp token."""
     statements = store.load_all()
     results: Dict[str, StatementResult] = {}
     for address, item in statements.items():
@@ -265,8 +316,10 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
         if result.signatures == VERIFIED:
             _check_signatures(item, statements, result)
         result.anchor = _check_anchor(item, lookup, store.header if lookup is None else None)
+        result.tokens = [tsa.check_token(name, raw, address, trust) for name, raw in sorted(item.tokens.items())]
 
-    chains = _resolve_chains(statements, results)
+    named = _named_by_key_events(statements, results)
+    chains = _resolve_chains(statements, results, named)
     if any(r.anchor.offline for r in results.values()):
         _undecided_offline(statements, results, chains)
     members = {m.address: chain for chain in chains for m in chain.members}
@@ -295,6 +348,9 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
         chain = members.get(signer)
         if result.anchor.status != "anchored":
             countersigns[item.address] = worst(PENDING, _anchor_status(result.anchor))
+            if _provisional_countersign(item, results, statements, chains, named):
+                countersigns[item.address] = PROVISIONAL
+                result.provisional = True
             continue
         if chain is None:
             root = root_binding(signer)
@@ -324,7 +380,7 @@ def verify_store(store: Store, lookup: Optional[ots.BlockLookup]) -> Report:
     statuses = [VERIFIED]
     for result in results.values():
         statuses.append(result.signatures)
-        statuses.append(_anchor_status(result.anchor))
+        statuses.append(PROVISIONAL if result.provisional else _anchor_status(result.anchor))
     statuses.extend(chain.status for chain in chains)
     statuses.extend(countersigns.values())
     if not statements:
@@ -364,6 +420,9 @@ def covering_subject(report: Report, label: str, kind: str, matches: Callable[[d
                 name = entry.get("name") or entry.get("ref")
                 if status == VERIFIED:
                     names.append(f"matches countersigned {name} · vouched in Bitcoin block {anchor.height:,}")
+                elif status == PROVISIONAL:
+                    names.append(f"matches countersigned {name} · provisional: a time server you trust vouches for "
+                                 "it until Bitcoin confirms it")
                 else:
                     names.append(f"matches countersigned {name} · countersignature {status}")
     if not covering:
@@ -409,5 +468,8 @@ def format_report(report: Report) -> str:
         if result.anchor.detail and result.anchor.status != "anchored":
             lines.append(f"            anchor: {result.anchor.detail}")
         lines.extend(f"            {note}" for note in result.notes)
+        for token in result.tokens:
+            lines.append(f"            time-stamp token {token.name[65:81]}: {token.status}, {token.signer or '?'} "
+                         f"t={token.gen_time}" + (f" ({token.note})" if token.note else ""))
     lines.append(f"overall: {report.overall}")
     return "\n".join(lines)

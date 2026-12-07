@@ -124,7 +124,110 @@ class OtsTest(unittest.TestCase):
             ts.attestations.append(ots.Attestation.pending(uri))
             upgraded, errors = ots.upgrade(ts, get=get)
             self.assertEqual(upgraded, 0)
-            self.assertIn("not in allow-list", errors[0])
+            self.assertIn("not in allow-list", str(errors[0]))
+
+    def test_garbled_calendar_port_skips_only_that_attestation(self):
+        # A proof from a stranger may name port 99999: urlsplit raises ValueError there, which must not stop
+        # upgrade (or verify) for every statement; the other calendar is still asked.
+        ts = ots.Timestamp(DIGEST)
+        ts.attestations.append(ots.Attestation.pending("https://bob.btc.calendar.opentimestamps.org:99999"))
+        ts.attestations.append(ots.Attestation.pending("https://ots.example.com:99999"))
+        ts.attestations.append(ots.Attestation.pending("https://alice.btc.calendar.opentimestamps.org"))
+        asked = []
+        upgraded, errors = ots.upgrade(ts, get=lambda url: asked.append(url), calendars=["https://ots.example.com"])
+        self.assertEqual((upgraded, len(errors)), (0, 2))
+        self.assertEqual(asked, [f"https://alice.btc.calendar.opentimestamps.org/timestamp/{DIGEST.hex()}"])
+        self.assertIn("malformed calendar URL", str(errors[0]))
+
+    def test_stamp_asks_every_calendar_at_once_and_merges_in_their_order(self):
+        # Roadmap 22: in parallel, yet the proof's bytes must not depend on which calendar answered first.
+        import threading
+        import time
+        everyone = threading.Barrier(len(ots.DEFAULT_CALENDARS), timeout=5)  # breaks unless all ask together
+
+        def post(delays):
+            def answer(url, body):
+                try:
+                    everyone.wait()
+                except threading.BrokenBarrierError:
+                    raise ots.OtsError("calendars were asked one after another") from None
+                time.sleep(delays[url.rsplit("/digest", 1)[0]])
+                return fake_calendar_answer(body, url)
+            return answer
+
+        proofs = []
+        with mock.patch.object(ots.os, "urandom", return_value=b"\x07" * 16):
+            for delays in ([0.0, 0.05, 0.1, 0.15], [0.15, 0.1, 0.05, 0.0]):
+                everyone.reset()
+                proof, errors = ots.stamp(DIGEST, post=post(dict(zip(ots.DEFAULT_CALENDARS, delays))))
+                self.assertEqual(errors, [])
+                proofs.append(ots.write_detached(proof))
+        self.assertEqual(proofs[0], proofs[1])
+        self.assertEqual(len([a for _, a in ots.read_detached(proofs[0]).all_attestations()]), 4)  # every answer kept
+
+    def test_stamp_with_one_own_calendar_needs_only_that_one(self):
+        proof, _ = ots.stamp(DIGEST, ["https://ots.example.com"], post=lambda url, body: fake_calendar_answer(
+            body, "https://a.pool.opentimestamps.org/digest"), min_ok=1)
+        self.assertEqual(len([a for _, a in proof.all_attestations()]), 1)
+        with self.assertRaises(ots.CalendarsFailed) as failed:
+            ots.stamp(DIGEST, ["https://ots.example.com"], post=lambda url, body: None, min_ok=1)
+        self.assertEqual(len(failed.exception.errors), 1)
+
+    def test_calendar_urls_are_https_or_this_machine(self):
+        for good in ("https://ots.example.com", "https://ots.example.com:8443/", " http://127.0.0.1:14788 ",
+                     "http://localhost:14788", "http://[::1]:14788"):
+            self.assertEqual(ots.calendar_url(good), good.strip().rstrip("/"))
+        for bad in ("http://ots.example.com", "ftp://ots.example.com", "https://user@ots.example.com", "https://",
+                    "ots.example.com", "https://ots.example.com/?x=1", "https://ots.example.com:0",
+                    "https://ots.example.com:99999", "http://[::1", "http://127.0.0.2:14788"):
+            with self.assertRaises(ots.OtsError, msg=bad):
+                ots.calendar_url(bad)
+
+    def test_upgrade_contacts_named_calendars_exactly_and_nothing_else(self):
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            return None  # still pending
+
+        def proof_naming(uri):
+            ts = ots.Timestamp(DIGEST)
+            ts.attestations.append(ots.Attestation.pending(uri))
+            return ts
+
+        named = ["http://127.0.0.1:14788", "https://ots.example.com"]
+        for uri in ("http://127.0.0.1:14788", "https://ots.example.com", "https://ots.example.com:443"):
+            self.assertEqual(ots.upgrade(proof_naming(uri), get=get, calendars=named), (0, []), uri)
+        self.assertEqual(len(asked), 3)
+        for uri in ("http://127.0.0.1:22", "https://127.0.0.1:14788", "http://localhost:14788",
+                    "https://ots.example.com:8443", "https://other.example.com", "http://ots.example.com"):
+            upgraded, errors = ots.upgrade(proof_naming(uri), get=get, calendars=named)
+            self.assertEqual(upgraded, 0)
+            self.assertEqual(len(errors), 1, uri)  # not in the allow-list, or (plain HTTP elsewhere) not a calendar URI
+        self.assertEqual(len(asked), 3)
+        # Without --calendar, a local calendar in a proof is never contacted.
+        self.assertIn("not in allow-list", str(ots.upgrade(proof_naming("http://127.0.0.1:14788"), get=get)[1][0]))
+
+    def test_tls_handshake_failure_is_not_retried_and_named_on_libressl_only(self):
+        import ssl
+        import urllib.error
+        alert = urllib.error.URLError(ssl.SSLError(1, "[SSL: SSLV3_ALERT_HANDSHAKE_FAILURE] sslv3 alert handshake failure"))
+        slept = []
+        with mock.patch.object(ots, "_sleep", slept.append), mock.patch("urllib.request.urlopen", side_effect=[alert]):
+            with self.assertRaises(ots.TlsError) as failed:
+                ots.http_get("https://alice.btc.calendar.opentimestamps.org/timestamp/00")
+        self.assertEqual(slept, [])  # the same Python fails the same way again
+        errors = [failed.exception, ots.OtsError("https://b.example: HTTP 500")]
+        with mock.patch.object(ots.ssl, "OPENSSL_VERSION", "LibreSSL 2.8.3"):
+            self.assertEqual(ots.tls_skipped(errors), ["alice.btc.calendar.opentimestamps.org"])
+        with mock.patch.object(ots.ssl, "OPENSSL_VERSION", "OpenSSL 3.5.0 8 Apr 2025"):
+            self.assertEqual(ots.tls_skipped(errors), [])
+        cert = urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+        with mock.patch.object(ots, "_sleep", slept.append), mock.patch("urllib.request.urlopen", side_effect=[cert] * 3):
+            with self.assertRaises(ots.OtsError) as failed:
+                ots.http_get("https://x.example/a")
+        self.assertNotIsInstance(failed.exception, ots.TlsError)
+        self.assertEqual(len(slept), 2)
 
     def test_check_anchor_matches_merkle_root(self):
         ts = ots.Timestamp(DIGEST)

@@ -15,6 +15,9 @@ else
 fi
 while IFS= read -r ref; do [ -n "$ref" ] && args+=(--ref "$ref"); done <<< "$KA_REFS"
 while IFS= read -r file; do [ -n "$file" ] && args+=(--file "$file"); done <<< "$KA_FILES"
+# Time servers this repository trusts (PEM paths): counted only with OpenSSL >= 3.5 on the runner; with an older one
+# their tokens are reported as not checked and the verdict is what Bitcoin says.
+while IFS= read -r pem; do pem=${pem//$'\r'/}; [ -n "$pem" ] && args+=(--trust-tsa "$pem"); done <<< "${KA_TRUST_TSA:-}"
 
 summary=$($KA "${args[@]}" --format markdown)
 code=$?
@@ -27,6 +30,9 @@ case $code in
   3) status=pending
      if [ "$KA_FAIL_ON_PENDING" = true ]; then echo "::error title=keyanchor::waiting for Bitcoin confirmation"
      else echo "::warning title=keyanchor::waiting for Bitcoin confirmation; run keyanchor upgrade"; code=0; fi ;;
+  4) status=provisional  # a trusted time server vouches for it, Bitcoin has not confirmed yet: like pending
+     if [ "$KA_FAIL_ON_PENDING" = true ]; then echo "::error title=keyanchor::provisional: waiting for Bitcoin confirmation"
+     else echo "::notice title=keyanchor::provisional: a time server you trust vouches for it until Bitcoin confirms"; code=0; fi ;;
   *) status=unverifiable; echo "::error title=keyanchor::could not verify (exit $code)" ;;
 esac
 echo "status=$status" >> "$GITHUB_OUTPUT"

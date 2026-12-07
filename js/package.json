@@ -1,0 +1,21 @@
+{
+  "name": "keyanchor-verify",
+  "version": "0.1.0",
+  "description": "Independent JavaScript verifier for keyanchor proofs (SPEC keyanchor/v1), for Node and browsers.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": "./src/verify.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "build": "node web/build.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1"
+  }
+}

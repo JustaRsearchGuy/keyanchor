@@ -45,7 +45,8 @@ be recalled from Bitcoin, so revoke the key first (`keyanchor` → *Revoke my ke
 
 **Waiting for Bitcoin:** run `keyanchor upgrade` (or the menu's *Check my status*) a few hours after
 stamping. On GitHub, the Action can do that for you and open a pull request
-([how](#fetch-the-bitcoin-proofs-automatically)).
+([how](#fetch-the-bitcoin-proofs-automatically)). Until then, `keyanchor verify` asks the calendars itself
+([details](#use-without-the-menu)). Faster anchors: [your own calendar server](#your-own-calendar-server).
 
 ## Use without the menu
 
@@ -78,6 +79,11 @@ keyanchor backup
 keyanchor upgrade && git add .keyanchor && git commit -m "keyanchor: bitcoin proofs"
 ```
 
+Every command that changes `.keyanchor/` also rewrites `.keyanchor/bundle.json`, the whole proof in one
+file. Commit it with the rest (`git add .keyanchor` already does): a browser can then check your project
+straight from your repository, while `keyanchor verify` ignores it. A store made before 0.3 gets it with
+its next `keyanchor upgrade`.
+
 **3. Every release:** vouch for the exact content with your post-quantum key.
 
 ```sh
@@ -103,6 +109,13 @@ keyanchor verify --ref v1.0 --file dist/app.tar.gz
 <sub>A real run, minutes after stamping: the genuine file waits for Bitcoin (◷), the tampered copy is refuted (✘).
 Once the proof is available, run `keyanchor upgrade` and verify again.</sub>
 
+**Finished, but not stored yet?** When Bitcoin has confirmed a proof but nobody ran `keyanchor upgrade`,
+`verify` (online) fetches the finished proof from the calendar and uses it for this one check. It never
+writes it to `.keyanchor/` or into a bundle. The output names each statement checked this way with "the
+publisher should run `keyanchor upgrade` to store it": a stored proof no longer needs the calendar.
+`--format json` lists those statements in `proofs_fetched`. `--no-fetch` turns this off; `--offline`
+never contacts a calendar.
+
 Keys appear as the same `SHA256:` fingerprints that `ssh-keygen -l` and GitHub's key settings show, so
 you can compare them by eye. Colours appear in a terminal; `NO_COLOR` turns them off. `--format json`
 gives scripts the same rows; `--details` adds the per-statement technical report.
@@ -113,6 +126,7 @@ gives scripts the same rows; `--details` adds the per-statement technical report
 | `1` | refuted — a signature, proof or rule failed, or nothing covers the content you asked about |
 | `2` | unverifiable (explorer unreachable, offline without stored block headers, an undecidable tie) or usage error |
 | `3` | pending — waiting for Bitcoin; run `keyanchor upgrade` |
+| `4` | provisional: waiting for Bitcoin, but a [time server you trust](#time-servers-you-trust) vouches for it |
 
 **Without internet:** `keyanchor verify --offline` checks the Bitcoin part with the block headers that
 `keyanchor upgrade` stores in `.keyanchor/headers/` (commit them with the rest) and that release bundles
@@ -324,7 +338,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.2.1
+      - uses: JustaRsearchGuy/keyanchor@v0.3.0
         # with:
         #   refs: HEAD               # also require this commit's tree to be countersigned
         #   files: dist/app.tar.gz   # or these release files
@@ -369,7 +383,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.2.1
+      - uses: JustaRsearchGuy/keyanchor@v0.3.0
         with:
           mode: upgrade
 ```
@@ -393,6 +407,146 @@ A pull request opened with the job's own token does not start other workflows, s
 above does not run on it by itself. Close and reopen the pull request to start the checks, or pass a
 personal access token or GitHub App token as `token:` instead. GitHub also pauses scheduled workflows in
 public repositories with no activity for 60 days; one click on "Enable workflow" starts them again.
+
+## Your own calendar server
+
+A calendar server collects timestamps, joins them in a Merkle tree and writes the tree's root into a Bitcoin
+transaction. The free public calendars do that for everyone on their own schedule, which is why a fresh
+proof waits 1-3 hours. Your own calendar sends its own transaction as often as you set it to; the finished
+proof is ready once that transaction has as many confirmations as you set, and each transaction costs a
+Bitcoin fee that you pay.
+
+Verifiers trust nobody new. The finished proof still ends in a Bitcoin block, and `verify` checks that block
+against two block explorers exactly as before. A calendar can fail to deliver a proof; it cannot make a
+proof point at a block that does not hold it.
+
+Stamp with your calendar instead of the public ones (any command that stamps: `init`, `rotate`, `revoke`,
+`countersign`, `stamp`):
+
+```sh
+keyanchor stamp --calendar https://ots.example.com
+```
+
+`--calendar` repeats. The calendars you name replace the public ones: with one, its answer is enough;
+with two or more, at least two must answer. Name a public one too if you want a fallback, for example
+`--calendar https://ots.example.com --calendar https://a.pool.opentimestamps.org`. The URL must be HTTPS;
+plain `http://` works only for a server on this machine (`localhost`, `127.0.0.1`, `[::1]`).
+
+Fetch the finished proof the same way:
+
+```sh
+keyanchor upgrade --calendar https://ots.example.com
+```
+
+keyanchor fetches proofs only from the public calendars and the servers you name (same scheme, host and
+port), so a proof can never make it contact other addresses. A verifier who wants to fetch from your
+calendar before you run `upgrade` passes the same `--calendar` to `verify`. To avoid repeating the flag, set
+the default for every command, the guided menu included (comma-separated):
+
+```sh
+export KEYANCHOR_CALENDARS=https://ots.example.com,https://a.pool.opentimestamps.org
+```
+
+**Running one.** The official server is [opentimestamps-server](https://github.com/opentimestamps/opentimestamps-server)
+(`otsd`), free software under the LGPL 3.0 or later. Its README asks for a Bitcoin Core node (a pruned node
+is fine) with a wallet holding funds that only `otsd` uses, and its Python requirements include LevelDB
+bindings (`plyvel`) and `python-bitcoinlib`. It listens on localhost; for use beyond this machine the README
+asks for a reverse proxy (an nginx example ships in `contrib/nginx`). The URI you give it is what its pending
+attestations name, so give it the address keyanchor reaches it at. Speed and cost are its settings:
+`--btc-min-tx-interval` (default 6 hours between transactions, randomly stretched up to twice that),
+`--btc-conf-target` (default 1008 blocks: a low fee, raised by replace-by-fee while unmined),
+`--btc-max-fee` (default 0.001 BTC) and `--btc-min-confirmations` (default 6, at least 2): it hands out
+the finished proof only after that many confirmations.
+
+## Time servers you trust
+
+Bitcoin confirms a new statement in 1 to 3 hours. If you and the people who check your work trust a time
+server, its signed time-stamp counts in the meantime: `verify` says **provisional** (◑, exit code 4)
+instead of pending. Bitcoin still decides. Once the proof is in Bitcoin, the time server's token is only extra
+evidence ("also timestamped by …").
+
+**Sign with a time server.** Add `--tsa URL` to `init`, `countersign`, `rotate`, `revoke` or `stamp`
+(repeatable), or set `KEYANCHOR_TSA` to space-separated URLs:
+
+```sh
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --file dist/app.tar.gz --tsa https://tsa.example.org/
+keyanchor stamp --tsa https://tsa.example.org/
+```
+
+`stamp --tsa` adds a token to every statement that has none from that server yet; `--no-stamp` defers time
+servers like the Bitcoin calendars. Tokens are files next to the statement
+(`.keyanchor/statements/<address>.<id>.tsr`): commit them with the rest. `keyanchor bundle`
+carries them as format `keyanchor-bundle/v3`, written only when there are tokens; older verifiers cannot read
+v3, and `bundle --v1` leaves tokens out. A time server that is down or refuses never stops the Bitcoin
+timestamp: you get a warning, and `stamp` exits with 2. keyanchor keeps only tokens signed with a post-quantum
+algorithm (ML-DSA or SLH-DSA). A server that signs with RSA or ECDSA is refused: a quantum computer could
+forge its tokens, exactly when keyanchor matters. Run your own for free (below).
+
+**Check with a time server you trust.** Give `verify` its certificate (the root or an intermediate):
+
+```sh
+keyanchor verify --file dist/app.tar.gz --trust-tsa tsa-root.pem
+```
+
+or set `KEYANCHOR_TRUST_TSA` (several files separated by `:`). Get that certificate through a channel you
+already trust: one that arrives with the proof proves nothing. Without `--trust-tsa`, tokens show as "not
+trusted by you" and change nothing. Checking a token needs OpenSSL 3.5 or newer (macOS:
+`brew install openssl@3`; keyanchor finds Homebrew's by itself, or set `KEYANCHOR_OPENSSL`). macOS's own
+`openssl` is LibreSSL and cannot check them. With an older OpenSSL, tokens show as "not checked" and the
+result is what Bitcoin says. A real run, minutes after stamping:
+
+```
+$ keyanchor verify --file app.tar.gz --trust-tsa tsa/root.pem
+  ◑  Identity  SSH key
+     …
+     Bitcoin proof     ◷ waiting, usually 1-3 hours
+     Time server       ✔ e2e time server · 2026-12-07 11:02 UTC · trusted by you
+     provisional: a time server you trust vouches for it until Bitcoin confirms it
+  ◑  Checked   file app.tar.gz
+     matches countersigned app.tar.gz · provisional: a time server you trust vouches for it until Bitcoin confirms it
+
+  ◑  PROVISIONAL  valid so far, vouched for by a time server you trust until Bitcoin confirms it
+```
+
+The same store without `--trust-tsa`, or with another server's root, says pending (exit code 3).
+
+**When provisional never applies.** Only Bitcoin decides an order, so a time server never helps where an
+order matters:
+
+- a binding is provisional only if it is the only binding for its SSH key and no rotation or revocation
+  names it;
+- a countersignature only if its signer is such a binding, already in Bitcoin or itself provisional;
+- a rotation or revocation never: it stays pending until Bitcoin confirms it, and so do countersignatures
+  of a key that has one.
+
+An anchor that could not be checked (a block explorer down) stays unverifiable. The exact rules:
+[Specification §5.2](SPEC.md#52-time-stamp-tokens).
+
+**Your own free time server.** [`contrib/own-tsa/own_tsa.py`](../contrib/own-tsa/own_tsa.py) (Python and
+OpenSSL 3.5 or newer) makes a root certificate and an ML-DSA-65 time-stamping certificate (critical extended
+key usage timeStamping), then answers RFC 3161 requests:
+
+```sh
+python3 contrib/own-tsa/own_tsa.py init ~/my-tsa --name "Example time server"
+python3 contrib/own-tsa/own_tsa.py serve ~/my-tsa --port 3180
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --file dist/app.tar.gz --tsa http://127.0.0.1:3180/
+```
+
+Hand `~/my-tsa/root.pem` to your verifiers and move `~/my-tsa/root.key` offline; `serve` needs only
+`tsa.pem`, `tsa.key` and `tsa.json`. keyanchor sends plain `http://` only to the same computer: for other
+computers, put the server behind HTTPS (any reverse proxy). In a test run on a Mac, making the certificates
+took 0.13 s, a token from the server on the same computer about 8 ms and checking one about 15 ms; `init` and
+`countersign` each took about 4.7 s, almost all of it the Bitcoin calendars. `openssl ts -reply` cannot sign
+with ML-DSA (OpenSSL 3.5.10 and 4.1.0 stop with "signing not supported for this key type"), so the script
+writes the token itself and lets `openssl pkeyutl` make the one signature.
+
+**Privacy.** A time server sees the 32-byte statement address (the SHA-256 of the statement, never your
+files) and when you asked, from your IP address. The address becomes public anyway when you publish
+`.keyanchor/`.
+
+**GitHub Action.** `trust-tsa:` takes PEM paths, one per line. Provisional passes like pending, with a
+notice; `fail-on-pending: true` fails both. Tokens count only when the runner has OpenSSL 3.5 or newer;
+otherwise the check says what Bitcoin says.
 
 ## How it works
 
@@ -439,19 +593,23 @@ Byte-level format and the full algorithm: [Specification](SPEC.md).
 
 | What | Who | Note |
 |---|---|---|
-| Stamping | the 4 public OpenTimestamps calendars | ≥ 2 must answer; the hash you send is blinded with a random nonce |
-| Upgrading | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com` | a failing calendar is skipped, not fatal |
+| Stamping | the 4 public OpenTimestamps calendars, or only the [calendar servers you name](#your-own-calendar-server) (`--calendar`, `KEYANCHOR_CALENDARS`) | asked in parallel; ≥ 2 must answer (1 if you name a single one); the hash you send is blinded with a random nonce |
+| Upgrading, and `verify` for pending proofs | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com`, plus the calendar servers you name (same scheme, host and port) | a failing calendar is skipped, not fatal; `verify` keeps what it fetches in memory for that check, `--no-fetch` turns it off |
 | Block headers | two Esplora APIs that must agree (default blockstream.info and mempool.space; `--explorer`, repeatable) | one lying or down explorer makes a check unverifiable, never passes a false anchor; for high stakes give only an Esplora server (for example electrs) on your own node (`--explorer http://localhost:3002/api`) |
 | Offline | the block headers stored in `.keyanchor/headers/` or the bundle | `verify --offline`: proof-of-work at Bitcoin's difficulty, no network at all |
 | Published keys | `api.github.com` / `github.com`, or the `--forge` host | only with `--github`, `--forge` or `--live-github` |
 | GitHub Action | `cdn.openbsd.org` | downloads the pinned, checksum-verified OpenSSH source |
+| Time servers (optional) | the URLs you give with `--tsa` or `KEYANCHOR_TSA` | HTTPS, or http to this computer only; the server sees the 32-byte statement address and the time; a failure only warns |
+| Time-stamp tokens | the certificates you give with `--trust-tsa` | checked by OpenSSL 3.5 or newer on your computer, no network; only ML-DSA and SLH-DSA signatures count |
 
 Normal stamping sends the calendars a blinded digest. File contents stay local. Optional 1Password
 backup sends the private-key file to your selected vault. Publishing the proof bundle shares its
 statements, including any embedded GitHub snapshot, release filenames and Git refs.
 
-Known quirk: macOS's system Python (LibreSSL) cannot complete TLS with `a.pool.opentimestamps.org`; the
-other calendars cover it, so you only see a warning.
+Apple's Python: macOS's built-in `/usr/bin/python3` (LibreSSL) cannot use TLS 1.3, and its handshake with
+`a.pool.opentimestamps.org` and `alice.btc.calendar.opentimestamps.org` fails. keyanchor skips that calendar,
+the others cover it, and one line says so. Homebrew's Python (`brew install python`) completes that
+handshake; the Homebrew install of keyanchor runs on Homebrew's Python.
 
 **Release provenance.** The workflow for publishing PyPI releases is
 [`.github/workflows/release.yml`](../.github/workflows/release.yml). It uses Trusted Publishing. Check the provenance on the PyPI file you download.

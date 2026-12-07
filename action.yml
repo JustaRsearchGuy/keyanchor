@@ -25,15 +25,18 @@ inputs:
     description: "true: check Bitcoin only against the block headers stored in dir (proof-of-work, no network). Steady for badges; a key replacement or revocation then needs an online check."
     default: "false"
   fail-on-pending:
-    description: Fail while proofs still wait for Bitcoin (normal for a few hours after stamping).
+    description: Fail while proofs still wait for Bitcoin (normal for a few hours after stamping), also when a trusted time server already vouches for them (provisional).
     default: "false"
+  trust-tsa:
+    description: "Paths to PEM certificate files of time servers to trust, one per line: statements waiting for Bitcoin with a valid post-quantum token from one become provisional. Needs OpenSSL 3.5 or newer on the runner; otherwise tokens are not counted."
+    default: ""
   token:
     description: "Token for mode upgrade to push the proof branch and open the pull request (needs contents: write and pull-requests: write)."
     default: ${{ github.token }}
 
 outputs:
   status:
-    description: "verify: verified, pending, unverifiable or refuted. upgrade: upgraded, pending, unchanged or error."
+    description: "verify: verified, provisional, pending, unverifiable or refuted. upgrade: upgraded, pending, unchanged or error."
     value: ${{ steps.verify.outputs.status || steps.upgrade.outputs.status }}
   pull-request:
     description: "mode upgrade: URL of the open pull request with the new proofs (empty when nothing changed)."
@@ -64,6 +67,7 @@ runs:
         KA_EXPLORER: ${{ inputs.explorer }}
         KA_FAIL_ON_PENDING: ${{ inputs.fail-on-pending }}
         KA_OFFLINE: ${{ inputs.offline }}
+        KA_TRUST_TSA: ${{ inputs.trust-tsa }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action-verify.sh"
     - name: Upgrade
       id: upgrade

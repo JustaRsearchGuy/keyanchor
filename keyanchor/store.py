@@ -1,4 +1,4 @@
-"""On-disk layout: <root>/statements/<content-address>.json, .<role>.sig, .ots."""
+"""On-disk layout: <root>/statements/<content-address>.json, .<role>.sig, .ots, .<token id>.tsr."""
 from __future__ import annotations
 
 import base64
@@ -11,6 +11,7 @@ from typing import Callable, Dict, List, Optional
 
 from .canon import CanonError, canonical, content_address, parse_canonical
 from .ssh import SshError, parse_public_key
+from .tsa import MAX_TOKEN, TOKEN_NAME, token_name
 
 SCHEMA = "keyanchor/v1"
 TYPES = ("binding", "rotation", "revocation", "countersign")
@@ -105,6 +106,7 @@ class Loaded:
     statement: dict
     signatures: Dict[str, bytes] = field(default_factory=dict)
     ots: Optional[bytes] = None
+    tokens: Dict[str, bytes] = field(default_factory=dict)  # file name -> RFC 3161 time-stamp token (SPEC §5.2)
     problems: List[str] = field(default_factory=list)
 
     @property
@@ -148,12 +150,22 @@ class Store:
             fh.write(data)
         os.replace(tmp, self._path(address, ".ots"))
 
+    def write_token(self, address: str, data: bytes) -> str:
+        """Store a time-stamp token next to its statement; named by its own SHA-256, so it is never overwritten."""
+        name = token_name(address, data)
+        path = os.path.join(self.dir, name)
+        if not os.path.exists(path):
+            with open(path + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(path + ".tmp", path)
+        return name
+
     def addresses(self) -> List[str]:
         if not os.path.isdir(self.dir):
             return []
         return sorted(name[:-5] for name in os.listdir(self.dir) if name.endswith(".json"))
 
-    def load(self, address: str) -> Loaded:
+    def load(self, address: str, token_names: Optional[List[str]] = None) -> Loaded:
         with open(self._path(address, ".json"), "rb") as fh:
             raw = fh.read()
         loaded = Loaded(address=address, raw=raw, statement={})
@@ -181,10 +193,22 @@ class Store:
         if os.path.exists(ots_path):
             with open(ots_path, "rb") as fh:
                 loaded.ots = fh.read()
+        if token_names is None:
+            token_names = [n for n in os.listdir(self.dir) if n.startswith(address) and TOKEN_NAME.fullmatch(n)]
+        for name in token_names:
+            path = os.path.join(self.dir, name)
+            if not os.path.isfile(path):  # a folder named like a token is no token
+                continue
+            with open(path, "rb") as fh:
+                loaded.tokens[name] = fh.read(MAX_TOKEN + 1)  # never read a planted large file whole
         return loaded
 
     def load_all(self) -> Dict[str, Loaded]:
-        return {address: self.load(address) for address in self.addresses()}
+        tokens: Dict[str, List[str]] = {}
+        for name in os.listdir(self.dir) if os.path.isdir(self.dir) else ():
+            if TOKEN_NAME.fullmatch(name):
+                tokens.setdefault(name[:64], []).append(name)
+        return {address: self.load(address, sorted(tokens.get(address, []))) for address in self.addresses()}
 
     @property
     def headers_dir(self) -> str:
@@ -214,10 +238,11 @@ class Store:
 HEADER_READ_LIMIT = 1024  # a real header is 80 bytes; never read a planted large file whole
 
 # A release bundle: the whole store in one JSON file, so a downloaded artifact can travel with its proof.
-# v2 adds the anchoring blocks' headers (offline proof-of-work checks); it is written only when there are any,
-# so stores without headers stay readable by 0.1.x verifiers.
+# v2 adds the anchoring blocks' headers (offline proof-of-work checks), v3 time-stamp tokens; each is written only
+# when there are such files, so other stores stay readable by older verifiers.
 BUNDLE_FORMAT = "keyanchor-bundle/v1"
 BUNDLE_FORMAT_V2 = "keyanchor-bundle/v2"
+BUNDLE_FORMAT_V3 = "keyanchor-bundle/v3"
 MAX_BUNDLE = 16 << 20
 _BUNDLE_NAME = re.compile(r"[0-9a-f]{64}\.(json|ots|(classical|pq|predecessor|self|authority|signer)\.sig)")
 _HEADER_NAME = re.compile(r"(0|[1-9][0-9]{0,7})\.hdr")
@@ -227,22 +252,48 @@ class BundleError(ValueError):
     pass
 
 
-def make_bundle(store: Store, with_headers: bool = True) -> bytes:
+def make_bundle(store: Store, with_headers: bool = True, with_tokens: bool = True) -> bytes:
     files = {}
+    tokens = False
     for name in sorted(os.listdir(store.dir)):
-        if _BUNDLE_NAME.fullmatch(name):
+        token = with_tokens and bool(TOKEN_NAME.fullmatch(name))
+        if (token or _BUNDLE_NAME.fullmatch(name)) and os.path.isfile(os.path.join(store.dir, name)):
+            tokens = tokens or token  # a folder named like a proof file is none (as Store.load)
             with open(os.path.join(store.dir, name), "rb") as fh:
                 files[name] = base64.b64encode(fh.read()).decode("ascii")
     names = store.header_names() if with_headers else []
     for name in names:
         with open(os.path.join(store.headers_dir, name), "rb") as fh:
             files[name] = base64.b64encode(fh.read()).decode("ascii")
-    doc = {"format": BUNDLE_FORMAT_V2 if names else BUNDLE_FORMAT, "files": files}
+    doc = {"format": BUNDLE_FORMAT_V3 if tokens else BUNDLE_FORMAT_V2 if names else BUNDLE_FORMAT, "files": files}
     return json.dumps(doc, indent=1, sort_keys=True).encode("ascii") + b"\n"
 
 
+BUNDLE_FILE = "bundle.json"
+
+
+def write_bundle(store: Store) -> bool:
+    """(Re)write <store>/bundle.json: the whole store as one bundle (§8), so a host that serves only plain files
+    serves the proof in one request. A convenience copy: verifying the store never reads it. Written only when its
+    content changes, so an unchanged store leaves no diff; never for a store without statements. True: written."""
+    if not store.addresses():
+        return False
+    data = make_bundle(store)
+    path = os.path.join(store.root, BUNDLE_FILE)
+    try:
+        with open(path, "rb") as fh:
+            if fh.read(len(data) + 1) == data:
+                return False
+    except FileNotFoundError:
+        pass
+    with open(path + ".tmp", "wb") as fh:
+        fh.write(data)
+    os.replace(path + ".tmp", path)
+    return True
+
+
 def unpack_bundle(data: bytes, root: str) -> Store:
-    """Write a bundle's files into root/statements (and root/headers for v2). Bundles come from strangers:
+    """Write a bundle's files into root/statements (and root/headers for v2 and v3). Bundles come from strangers:
     only exact proof file names are accepted (no paths), sizes are capped, and verification still judges
     every byte."""
     if len(data) > MAX_BUNDLE:
@@ -251,15 +302,18 @@ def unpack_bundle(data: bytes, root: str) -> Store:
         doc = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise BundleError(f"not a keyanchor bundle: {exc}") from exc
-    if not isinstance(doc, dict) or doc.get("format") not in (BUNDLE_FORMAT, BUNDLE_FORMAT_V2) \
-            or not isinstance(doc.get("files"), dict):
-        raise BundleError(f"not a keyanchor bundle (expected format {BUNDLE_FORMAT} or {BUNDLE_FORMAT_V2})")
-    v2 = doc["format"] == BUNDLE_FORMAT_V2
+    formats = (BUNDLE_FORMAT, BUNDLE_FORMAT_V2, BUNDLE_FORMAT_V3)
+    if not isinstance(doc, dict) or doc.get("format") not in formats or not isinstance(doc.get("files"), dict):
+        raise BundleError(f"not a keyanchor bundle (expected format {', '.join(formats)})")
+    headers = doc["format"] in (BUNDLE_FORMAT_V2, BUNDLE_FORMAT_V3)
+    tokens = doc["format"] == BUNDLE_FORMAT_V3
     store = Store(root)
     os.makedirs(store.dir, exist_ok=True)
     for name, encoded in doc["files"].items():
-        is_header = v2 and isinstance(name, str) and bool(_HEADER_NAME.fullmatch(name))
-        if not isinstance(name, str) or not (is_header or _BUNDLE_NAME.fullmatch(name)) or not isinstance(encoded, str):
+        is_header = headers and isinstance(name, str) and bool(_HEADER_NAME.fullmatch(name))
+        is_token = tokens and isinstance(name, str) and bool(TOKEN_NAME.fullmatch(name))
+        if not isinstance(name, str) or not (is_header or is_token or _BUNDLE_NAME.fullmatch(name)) \
+                or not isinstance(encoded, str):
             raise BundleError(f"unexpected bundle entry {str(name)[:80]!r}")
         try:
             content = base64.b64decode(encoded, validate=True)

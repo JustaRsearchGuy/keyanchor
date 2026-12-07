@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from typing import Dict, Iterator, List, Optional, Sequence, TextIO
 
 from .ots import AnchorResult
-from .verify import PENDING, REFUTED, UNVERIFIABLE, VERIFIED, Report, Subject
+from .tsa import REJECTED, TRUSTED, UNTRUSTED
+from .verify import PENDING, PROVISIONAL, REFUTED, UNVERIFIABLE, VERIFIED, Report, StatementResult, Subject
 
 KEY_NAMES = {
     "ssh-ed25519": "Ed25519",
@@ -33,21 +34,22 @@ KEY_NAMES = {
 GITHUB_SOURCES = {"signing": "as a commit-signing key", "auth": "as a login key"}
 HEADLINES = {
     VERIFIED: "VERIFIED  every signature, Bitcoin anchor and rule checks out",
+    PROVISIONAL: "PROVISIONAL  valid so far, vouched for by a time server you trust until Bitcoin confirms it",
     PENDING: "PENDING  valid so far, waiting for Bitcoin confirmation",
     UNVERIFIABLE: "UNVERIFIABLE  some checks could not run",
     REFUTED: "REFUTED  something is forged, tampered or not covered",
 }
-ICONS = {VERIFIED: "✔", PENDING: "◷", UNVERIFIABLE: "?", REFUTED: "✘"}
-ASCII_ICONS = {VERIFIED: "+", PENDING: "~", UNVERIFIABLE: "?", REFUTED: "x"}
-MD_ICONS = {VERIFIED: "✅", PENDING: "⏳", UNVERIFIABLE: "⚠️", REFUTED: "❌"}
-COLORS = {VERIFIED: "32", PENDING: "33", UNVERIFIABLE: "33", REFUTED: "31"}
+ICONS = {VERIFIED: "✔", PROVISIONAL: "◑", PENDING: "◷", UNVERIFIABLE: "?", REFUTED: "✘"}
+ASCII_ICONS = {VERIFIED: "+", PROVISIONAL: "o", PENDING: "~", UNVERIFIABLE: "?", REFUTED: "x"}
+MD_ICONS = {VERIFIED: "✅", PROVISIONAL: "⏳", PENDING: "⏳", UNVERIFIABLE: "⚠️", REFUTED: "❌"}
+COLORS = {VERIFIED: "32", PROVISIONAL: "36", PENDING: "33", UNVERIFIABLE: "33", REFUTED: "31"}
 BRAND = "1;96"  # bold bright cyan for the name and row labels; standard colours only, so the theme decides the shade
 # Things people compare or look up get their own colour: key fingerprints, GitHub users, Bitcoin blocks.
 ACCENTS = ((re.compile(r"SHA256:[A-Za-z0-9+/]{43}"), "36"),
            (re.compile(r"@[A-Za-z0-9][A-Za-z0-9-]*"), "35"),
            (re.compile(r"Bitcoin block [0-9,]+"), "93"))
 _ASCII = str.maketrans({"·": "-", "…": "...", "→": "->", "←": "<-", "✔": "+", "✘": "x", "◷": "~", "◆": "*", "│": "|",
-                        "—": "-", "⚠": "!"})
+                        "—": "-", "⚠": "!", "◑": "o"})
 WAITING = "waiting for Bitcoin confirmation"
 NEXT_STEP = "next: run `keyanchor upgrade` in a few hours, then verify again"
 NEXT_STEP_BUNDLE = "next: this bundle predates the Bitcoin confirmation; get a newer one from the publisher"
@@ -82,8 +84,12 @@ def describe_key(public_key: str) -> str:
     return f"{KEY_NAMES.get(kind, kind)}  {fingerprint(public_key)}"
 
 
+def utc(time: int) -> str:
+    return datetime.fromtimestamp(time, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _block(height: Optional[int], time: Optional[int], offline: bool = False) -> str:
-    when = datetime.fromtimestamp(time, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if time else "time unknown"
+    when = utc(time) if time else "time unknown"
     if height is None:
         return "no Bitcoin block yet"
     return f"Bitcoin block {height:,} · {when}" + (f" · {OFFLINE_POW}" if offline else "")
@@ -93,8 +99,8 @@ OFFLINE_POW = "proof-of-work checked offline"
 
 
 FIELD = 17  # label column width in identity details
-LABELS = ("GitHub key", "Classical key", "Post-quantum key", "Rotated to", "Signatures", "Bitcoin proof", "Revoked",
-          "")  # "": a value's second line, e.g. the fingerprint under its key type
+LABELS = ("GitHub key", "Classical key", "Post-quantum key", "Rotated to", "Signatures", "Bitcoin proof", "Time server",
+          "Revoked", "")  # "": a value's second line, e.g. the fingerprint under its key type
 
 
 def _field(label: str, value: str) -> str:
@@ -105,6 +111,22 @@ def _key_fields(label: str, public_key: str, suffix: str = "") -> List[str]:
     """Key type on the label line, fingerprint on its own line: never split mid-hash at 80 columns."""
     kind = public_key.split(" ", 1)[0]
     return [_field(label, KEY_NAMES.get(kind, kind) + suffix), _field("", fingerprint(public_key))]
+
+
+def _token_lines(result: StatementResult) -> List[str]:
+    """One line per time-stamp token: which server says when, and what that counts for with this verifier (§5.2).
+    Once Bitcoin has the statement, a trusted token is only extra evidence."""
+    lines = []
+    for token in result.tokens:
+        said = f"{token.signer} · {utc(token.gen_time)}" if token.gen_time is not None else ""
+        if token.status == REJECTED:
+            text = f"✘ ignored: {token.note}" + (f" ({said})" if said else "")
+        elif token.status == TRUSTED:
+            text = f"✔ also timestamped by {said}" if result.anchor.status == "anchored" else f"✔ {said} · trusted by you"
+        else:  # UNTRUSTED, or not checked (no OpenSSL 3.5)
+            text = f"? {said} · {token.note}" if token.status == UNTRUSTED else f"? {said} · not checked: {token.note}"
+        lines.append(_field("Time server", text))
+    return lines
 
 
 def _github_user(statement: dict) -> Optional[dict]:
@@ -134,6 +156,7 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
             for index, member in enumerate(chain.members):
                 row.details += _key_fields("Post-quantum key" if index == 0 else "Rotated to", member.pq_key)
                 row.details.append(_field("Bitcoin proof", "✔ " + _block(member.height, member.time, member.offline)))
+                row.details += _token_lines(report.statements[member.address])
                 if member.revoked_height is not None:
                     row.details.append(_field("Revoked", f"✘ in Bitcoin block {member.revoked_height:,}"))
         else:  # nothing anchored yet: show what is waiting, and that the signatures already check out
@@ -143,8 +166,9 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
                 row.details.append(_field("Signatures", "✔ both keys signed the link" if result.signatures == VERIFIED
                                           else "✘ " + "; ".join(result.notes)))
                 waiting = "waiting, usually 1-3 hours" if result.anchor.status == "pending" else _not_yet(result.anchor, local)
-                row.details.append(_field("Bitcoin proof", "◷ " + waiting if chain.status == PENDING
+                row.details.append(_field("Bitcoin proof", "◷ " + waiting if chain.status in (PENDING, PROVISIONAL)
                                           else result.anchor.detail))
+                row.details += _token_lines(result)
         if chain.status != PENDING:
             row.details.extend(chain.notes)
 
@@ -157,21 +181,24 @@ def rows(report: Report, subjects: Sequence[Subject] = (), local: bool = True) -
         result = report.statements[address]
         if status == VERIFIED:
             detail = f"vouched by the post-quantum key · {_block(result.anchor.height, result.anchor.time, result.anchor.offline)}"
+        elif status == PROVISIONAL:
+            detail = f"signature valid · vouched for by a time server you trust · {_not_yet(result.anchor, local)}"
         elif status == PENDING:
             detail = f"signature valid · {_not_yet(result.anchor, local)}"
         else:
             detail = "; ".join(result.notes + ([result.anchor.detail] if result.anchor.status != "anchored" else []))
+        details = [detail] + _token_lines(result)
         entries = [] if item.problems else item.statement["items"]
         for entry in entries or [{}]:
             if entry.get("kind") == "git-tree":
-                out.append(Row(status, "Release", f"{entry.get('ref')} · commit {str(entry.get('commit'))[:12]}", [detail]))
+                out.append(Row(status, "Release", f"{entry.get('ref')} · commit {str(entry.get('commit'))[:12]}", list(details)))
             elif entry.get("kind") == "git-history":
                 out.append(Row(status, "History", f"{entry.get('ref')} · {entry.get('commits')} commits · "
-                                                  f"tip {str(entry.get('commit'))[:12]}", [detail]))
+                                                  f"tip {str(entry.get('commit'))[:12]}", list(details)))
             elif entry.get("kind") == "file":
-                out.append(Row(status, "File", str(entry.get("name")), [detail]))
+                out.append(Row(status, "File", str(entry.get("name")), list(details)))
             else:
-                out.append(Row(status, "Countersign", address[:12], [detail]))
+                out.append(Row(status, "Countersign", address[:12], list(details)))
 
     for address, result in report.statements.items():
         if address in report.countersigns:
@@ -406,13 +433,15 @@ def text(report: Report, subjects: Sequence[Subject], overall: str, store: str, 
         lines += ["", panel(safe, color, unicode)]
     else:
         lines += ["", f"  {paint(COLORS[overall] + ';1', icons[overall] + '  ' + HEADLINES[overall])}"]
-    if any(row.status == PENDING for row in shown):  # the one next step goes last, under the verdict
+    if any(row.status in (PENDING, PROVISIONAL) for row in shown):  # the one next step goes last, under the verdict
         lines += [f"     {paint('2', next_step)}"]
     out = "\n".join(lines)
     return out if unicode else out.translate(_ASCII)
 
 
-def markdown(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True) -> str:
+def markdown(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True,
+             notes: Sequence[str] = ()) -> str:
+    """notes: extra lines under the table, e.g. proofs `verify` fetched from a calendar for this check only."""
     def cell(s: str) -> str:
         return s.replace("|", "\\|")
 
@@ -423,7 +452,9 @@ def markdown(report: Report, subjects: Sequence[Subject], overall: str, local: b
     for row in shown:
         details = "<br>".join(cell(_markdown_detail(d)) for d in row.details)
         lines.append(f"| {MD_ICONS[row.status]} | **{row.kind}** {cell(row.title)} | {details} |")
-    if any(row.status == PENDING for row in shown):
+    if notes:
+        lines += [""] + [f"- {note}" for note in notes]
+    if any(row.status in (PENDING, PROVISIONAL) for row in shown):
         lines += ["", NEXT_STEP[0].upper() + NEXT_STEP[1:] + "."]
     lines += ["", "<sub>Verified with [keyanchor](https://github.com/JustaRsearchGuy/keyanchor): "
               "classical SSH identity → post-quantum key, anchored in Bitcoin.</sub>"]
@@ -438,7 +469,10 @@ def _markdown_detail(detail: str) -> str:
     return detail.strip()
 
 
-def as_json(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True) -> str:
+def as_json(report: Report, subjects: Sequence[Subject], overall: str, local: bool = True,
+            fetched: Sequence[str] = ()) -> str:
+    """fetched: addresses whose finished proof `verify` fetched from a calendar for this check only (not stored)."""
     payload: Dict[str, object] = {"overall": overall, "rows": [asdict(row) for row in rows(report, subjects, local)],
-                                  "bitcoin_checked_offline": any(r.anchor.offline for r in report.statements.values())}
+                                  "bitcoin_checked_offline": any(r.anchor.offline for r in report.statements.values()),
+                                  "proofs_fetched": list(fetched)}
     return json.dumps(payload, indent=2, ensure_ascii=False)

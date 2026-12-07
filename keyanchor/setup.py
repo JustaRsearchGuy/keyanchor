@@ -212,7 +212,7 @@ def _status(args: argparse.Namespace, store: Store) -> None:
         render.say(sys.stdout, VERIFIED, f"fetched {fetched} new Bitcoin proof{'s' * (fetched != 1)}; commit .keyanchor/")
     cmd_verify(argparse.Namespace(dir=args.dir, offline=False, explorer=None, live_github=False,
                                   file=None, ref=None, history=None, repo=".", bundle=None, format="text", details=False,
-                                  next_step=AGAIN))
+                                  next_step=AGAIN, no_fetch=True))  # the calendars were asked just above
     touch = _touch_key(store)
     if touch:  # local to this Mac, so never part of `verify`, which is only about the proof
         render.say(sys.stdout, None, f"this Mac: Touch ID {'on' if unlock.is_on(touch) else 'off'}")
