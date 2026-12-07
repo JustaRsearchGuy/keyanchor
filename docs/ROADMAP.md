@@ -34,6 +34,7 @@ signing key.
 | 24 | Setup adds the automation: one question writes the check and proof workflows, finished proofs stored without a pull request (`auto-commit`) | 📋 planned for 0.4 |  |
 | 25 | Automation beyond GitHub: a GitLab CI template; test the Action on Codeberg/Forgejo Actions | 📋 planned for 0.4 |  |
 | 26 | More identity hosts: SourceHut and Launchpad (both publish users' SSH keys; tested) | 📋 planned for 0.4 |  |
+| 27 | Quantum-safe Touch ID unlock: lock the passphrase with ML-KEM-768 in the Secure Enclave (macOS 26+), together with today's P-256; say plainly in GUIDE and SECURITY.md what older macOS gets | 📋 planned for 0.4 |  |
 
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
@@ -257,6 +258,18 @@ Which hosts publish a user's SSH keys as a plain list (checked 2026-12-07):
 | SourceHut | `meta.sr.ht/~USER.keys` | planned: the `~` in the name is rejected today |
 | Launchpad | `launchpad.net/~USER/+sshkeys` | planned: different address pattern |
 | Bitbucket, Gitee, Pagure | no public key list | not possible without an account login |
+
+## 27. Touch ID unlock and quantum computers
+
+The post-quantum key file is encrypted with its passphrase (AES-256 in OpenSSH's key format), which quantum
+computers do not break in practice. With Touch ID unlock on (item 11), the `keyanchor-unlock` helper keeps that
+passphrase locked by a Secure Enclave **P-256** key, a classical key: someone who has a copy of the disk **and** a
+working quantum computer could in theory unlock the passphrase without the user.
+
+macOS 26 added post-quantum keys inside the Secure Enclave (CryptoKit `SecureEnclave.MLKEM768`). The helper will
+lock the passphrase with both, ML-KEM-768 and P-256, so breaking one is not enough. On macOS before 26 it stays
+P-256 only, and the guide and SECURITY.md will say so: there, Touch ID is convenience, and keeping the passphrase
+only is the strongest choice. Item 10 (the post-quantum signing key itself in hardware) stays separate.
 
 ## Not planned
 
