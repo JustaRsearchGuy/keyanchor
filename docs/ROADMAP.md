@@ -31,6 +31,9 @@ signing key.
 | 21 | `verify` fetches finished Bitcoin proofs itself, so a downloaded bundle does not stay pending until its publisher updates it | ✅ 0.3.0: `verify` asks the calendars, `--no-fetch` |  |
 | 22 | Faster stamping: ask the calendars in parallel; warn when Python cannot reach all of them | ✅ 0.3.0 |  |
 | 23 | Fast anchor: your own Bitcoin transaction instead of the free calendars, about 10 minutes for a small fee | ✅ 0.3.0: your own calendar server with `--calendar` sends the transactions |  |
+| 24 | Setup adds the automation: one question writes the check and proof workflows, finished proofs stored without a pull request (`auto-commit`) | 📋 planned for 0.4 |  |
+| 25 | Automation beyond GitHub: a GitLab CI template; test the Action on Codeberg/Forgejo Actions | 📋 planned for 0.4 |  |
+| 26 | More identity hosts: SourceHut and Launchpad (both publish users' SSH keys; tested) | 📋 planned for 0.4 |  |
 
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
@@ -223,6 +226,37 @@ block, for a fee of a few cents at today's rates. The result is a normal OpenTim
 do not change and Bitcoin still decides. keyanchor would drive the user's wallet as an outside tool, the
 way it drives `ssh-keygen`, and never hold coins itself. Possible today with the official calendar software:
 [your own calendar server](GUIDE.md#your-own-calendar-server) and `--calendar`.
+
+## 24. Setup adds the automation
+
+Today the guided setup never adds the GitHub workflows: a user has to find them in the guide and copy two
+files. The setup will ask once, when the repository is on GitHub, and write `.github/workflows/keyanchor.yml`
+(a check on every push, with a badge) and `keyanchor-upgrade.yml` (collects finished Bitcoin proofs), pinned to
+the installed version. A new Action option, `auto-commit`, stores finished proofs directly instead of opening a
+pull request; it needs write permission for the workflow, so it stays a choice. The menu gets the same item
+for people who skipped it.
+
+## 25. Automation beyond GitHub
+
+Signing, stamping and collecting proofs already work the same on every host; only the automation is
+GitHub-only. GitLab gets a ready `.gitlab-ci.yml` with a scheduled job (`keyanchor upgrade`, then commit); the
+schedule itself is one click in GitLab's settings that keyanchor cannot make, so the setup prints the steps.
+Forgejo Actions (Codeberg, self-hosted Forgejo) are close to GitHub Actions: the existing Action gets a real
+test run there before it is documented as working.
+
+## 26. More identity hosts
+
+Which hosts publish a user's SSH keys as a plain list (checked 2026-12-07):
+
+| Host | Key list | keyanchor |
+|---|---|---|
+| GitHub | `github.com/USER.keys` | ✅ `--github` |
+| GitLab (gitlab.com and self-hosted, e.g. salsa.debian.org, gitlab.freedesktop.org) | `HOST/USER.keys` | ✅ `--forge` |
+| Codeberg, Forgejo, Gitea | `HOST/USER.keys` | ✅ `--forge` |
+| Gogs | `HOST/USER.keys` (format answers; not yet seen with a user who has keys) | likely works with `--forge`, untested |
+| SourceHut | `meta.sr.ht/~USER.keys` | planned: the `~` in the name is rejected today |
+| Launchpad | `launchpad.net/~USER/+sshkeys` | planned: different address pattern |
+| Bitbucket, Gitee, Pagure | no public key list | not possible without an account login |
 
 ## Not planned
 
