@@ -229,6 +229,31 @@ class OtsTest(unittest.TestCase):
         self.assertNotIsInstance(failed.exception, ots.TlsError)
         self.assertEqual(len(slept), 2)
 
+    def test_unreachable_host_is_not_retried_again_in_the_same_run(self):
+        import errno
+        import urllib.error
+        no_route = urllib.error.URLError(OSError(errno.ENETUNREACH, "Network is unreachable"))
+        slept = []
+        with mock.patch.object(ots, "_unreachable", set()), mock.patch.object(ots, "_sleep", slept.append):
+            with mock.patch("urllib.request.urlopen", side_effect=[no_route] * 3) as first:
+                with self.assertRaisesRegex(ots.OtsError, "unreachable"):
+                    ots.http_get("https://mempool.example/api/block-height/1")
+            self.assertEqual((first.call_count, len(slept)), (3, 2))  # the first request still gets its retries
+            with mock.patch("urllib.request.urlopen") as later:
+                with self.assertRaisesRegex(ots.OtsError, "unreachable earlier in this run"):
+                    ots.http_get("https://mempool.example/api/block-height/2")
+                later.assert_not_called()
+            self.assertEqual(len(slept), 2)  # no more waiting for that host
+            ok = mock.MagicMock()
+            ok.__enter__.return_value.read.return_value = b"answer"
+            with mock.patch("urllib.request.urlopen", side_effect=[ok]):  # other hosts are still asked
+                self.assertEqual(ots.http_get("https://blockstream.example/a"), b"answer")
+            reset = urllib.error.URLError(ConnectionResetError(errno.ECONNRESET, "reset"))
+            with mock.patch("urllib.request.urlopen", side_effect=[reset] * 3):
+                with self.assertRaises(ots.OtsError):
+                    ots.http_get("https://flaky.example/a")
+            self.assertNotIn("flaky.example", ots._unreachable)  # a dropped connection is not "no network"
+
     def test_check_anchor_matches_merkle_root(self):
         ts = ots.Timestamp(DIGEST)
         leaf = ts.add_op((ots.OP_SHA256, None))

@@ -6,11 +6,13 @@ proof dies with the calendar.
 """
 from __future__ import annotations
 
+import errno
 import fnmatch
 import hashlib
 import json
 import os
 import re
+import socket
 import ssl
 import time
 import urllib.error
@@ -18,7 +20,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 from . import headers
 
@@ -295,6 +297,17 @@ def read_detached(data: bytes) -> Timestamp:
 RETRY_DELAYS = (2.0, 6.0)
 MAX_RETRY_AFTER = 30.0
 _sleep = time.sleep  # tests replace it
+# Hosts that could not be reached at all (no route, no DNS, timed out) after all retries, in this run. Later
+# requests to them fail at once instead of retrying again: without a network, verifying a long history would
+# otherwise wait out every retry of every request (a CI runner once took 49 minutes to say "unverifiable").
+_unreachable: Set[str] = set()
+_NO_ROUTE = {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ETIMEDOUT}
+
+
+def _no_route(exc: BaseException) -> bool:
+    reason = getattr(exc, "reason", exc)
+    return (isinstance(reason, (socket.gaierror, socket.timeout, TimeoutError))
+            or (isinstance(reason, OSError) and reason.errno in _NO_ROUTE))
 
 
 def _retry_after(exc: urllib.error.HTTPError, default: float) -> float:
@@ -307,6 +320,8 @@ def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "ap
     local = parts.scheme == "http" and parts.hostname in LOOPBACK
     if parts.scheme != "https" and not local:
         raise OtsError(f"refusing non-HTTPS URL {url}")
+    if parts.hostname in _unreachable:
+        raise OtsError(f"{url}: {parts.hostname} was unreachable earlier in this run")
     request = urllib.request.Request(url, data=body, method=method, headers={"Accept": accept, "User-Agent": USER_AGENT})
     delays = RETRY_DELAYS if method == "GET" else ()  # a POST (stamping) is never sent twice
     for attempt in range(len(delays) + 1):
@@ -326,6 +341,8 @@ def _http(method: str, url: str, body: Optional[bytes] = None, accept: str = "ap
             if type(getattr(exc, "reason", exc)) is ssl.SSLError:
                 raise TlsError(url, getattr(exc, "reason", exc)) from exc
             if attempt == len(delays):
+                if _no_route(exc) and parts.hostname:
+                    _unreachable.add(parts.hostname)
                 raise OtsError(f"{url}: {exc}") from exc
             _sleep(delays[attempt])
     if len(data) > MAX_RESPONSE:
