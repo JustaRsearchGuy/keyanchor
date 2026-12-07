@@ -71,6 +71,53 @@ hand-over that came first.
 > [!IMPORTANT]
 > **Alpha (0.2).** The format may still change before 1.0; any change bumps `schema`.
 
+## What it supports
+
+✅ works today · 🔜 coming in 0.3 · ⏳ waiting on others · ❌ not supported
+
+**Where your SSH key is published** (keyanchor records it as your identity):
+
+| Host | Status | How |
+|---|:-:|---|
+| GitHub | ✅ | `--github YOUR_USERNAME` |
+| GitLab (gitlab.com or your own server) | ✅ | `--forge https://gitlab.com/YOUR_USERNAME` |
+| Codeberg | ✅ | `--forge https://codeberg.org/YOUR_USERNAME` |
+| Forgejo and Gitea (any server) | ✅ | `--forge https://HOST/YOUR_USERNAME` |
+| No host at all | ✅ | `--classical ~/.ssh/id_ed25519`; the binding then names no published identity |
+| Bitbucket, SourceHut | ❌ | not yet |
+
+**Computers and keys:**
+
+| What | Status |
+|---|:-:|
+| macOS, Linux | ✅ |
+| Windows | ⏳ use WSL until Windows ships OpenSSH 10.6 |
+| Your current SSH key: Ed25519, ECDSA, RSA, hardware security keys (`sk-`) | ✅ |
+| Post-quantum key: ML-DSA-44 + Ed25519 (OpenSSH 10.6) | ✅ |
+| Post-quantum key inside hardware (ML-DSA-87 + P-384) | ⏳ waiting for an OpenSSH release |
+
+**Timestamps: who you have to trust, and how fast:**
+
+| Source | Speed | Status | Who you trust |
+|---|---|:-:|---|
+| Public OpenTimestamps calendars, into Bitcoin | 1 to 3 hours | ✅ default, free | nobody: the proof is checked against Bitcoin |
+| Block data from two explorers that must agree, or your own Bitcoin node | seconds | ✅ | nobody when it is your own node |
+| Offline, from block headers stored with the proof | instant | ✅ | nobody: proof-of-work is checked |
+| Your own calendar server, into Bitcoin | as often as you send transactions | 🔜 | nobody: still Bitcoin |
+| A post-quantum time server you choose, for example your company's own | under 1 second | 🔜 | that server, and only if you opt in; Bitcoin still decides any dispute |
+
+**Where things are stored:**
+
+| What | Where | Share it? |
+|---|---|---|
+| Proof folder `.keyanchor/`: statements, signatures, Bitcoin proofs, block headers | your repository | yes, commit it |
+| Post-quantum private key | `~/.ssh/id_mldsa44_ed25519`, locked by a passphrase or Touch ID | never; back it up with `keyanchor backup` (password manager, folder or USB stick, 1Password) |
+| Your current SSH key | where it already is: ssh-agent, 1Password or `~/.ssh` | unchanged |
+| Proof for a release | `keyanchor-bundle.json`, attached to the release | yes |
+| Proof for a single file | `FILE.keyanchor` next to the file (Finder right-click) | yes, send it with the file |
+
+**Ways to check:** command line ✅ · GitHub Action with badge ✅ · Finder right-click on macOS ✅ · page in the browser 🔜
+
 ## Verify a download
 
 Download the release file and its proof bundle into the same folder. Replace `app.tar.gz` below with the file you downloaded. You need keyanchor and the publisher’s expected
