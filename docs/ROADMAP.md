@@ -17,7 +17,7 @@ signing key.
 | 7 | An independent second implementation that passes the same verdicts | ✅ 0.3.0: the JavaScript verifier (`js/`), written from the spec, passes all 33 test vectors; implementations by other authors welcome | [#11](https://github.com/JustaRsearchGuy/keyanchor/issues/11) |
 | 8 | Drop-in browser verifier: drop a file, see who vouched for it (with an interactive "how it works" page) | ✅ 0.3.0: [check page](https://justarsearchguy.github.io/keyanchor/) for `owner/repo` or a dropped file | [#12](https://github.com/JustaRsearchGuy/keyanchor/issues/12) |
 | 9 | Optional extra timestamp from a post-quantum time server the user chooses | ✅ 0.3.0: `--tsa`, `verify --trust-tsa`, provisional until Bitcoin; own server in `contrib/own-tsa` | [#14](https://github.com/JustaRsearchGuy/keyanchor/issues/14) |
-| 10 | Post-quantum key in hardware: `keyanchor-mac` keeps an `ssh-mldsa87-p384` key in the Mac's Secure Enclave with its own signer (Touch ID per use, no other app needed); any SSH agent that holds a supported key works too, and other tools can use keyanchor's key through the standard agent protocol; later security keys; moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
+| 10 | Post-quantum key in hardware: `keyanchor-mac` keeps an `ssh-mldsa87-p384` key in the Mac's Secure Enclave with its own signer (Touch ID and a notification for every use, no other app needed); any SSH agent that holds a supported key works too, and other tools can use keyanchor's key through the standard agent protocol; later security keys; moved there with *Replace my key* | 👀 waiting for an OpenSSH release | [#9](https://github.com/JustaRsearchGuy/keyanchor/issues/9) |
 | 11 | Passwordless unlock on macOS: Touch ID, Apple Watch or login password instead of a passphrase | ✅ 0.2.0: `keyanchor unlock on` | [#2](https://github.com/JustaRsearchGuy/keyanchor/issues/2) |
 | 12 | keyanchor for Mac (`keyanchor-mac`, a standalone Homebrew cask): a small app combining 10, 11, 16 and 17 (menu bar, drag and drop, Touch ID, notifications, the hardware key signer), on top of the same CLI | 💡 starts with the OpenSSH release of `ssh-mldsa87-p384` | [#13](https://github.com/JustaRsearchGuy/keyanchor/issues/13) |
 | 13 | Automatic Bitcoin proofs: the GitHub Action fetches finished proofs and opens a pull request | ✅ 0.2.0: the Action's `mode: upgrade` | [#4](https://github.com/JustaRsearchGuy/keyanchor/issues/4) |
@@ -46,6 +46,25 @@ with the hardware key (10), once OpenSSH releases `ssh-mldsa87-p384`.
 
 **0.3.0** (released 2026-12-07) brought 7 (JavaScript verifier), 8 (check page), 9 (time servers you trust), 21
 (`verify` fetches finished proofs), 22 (faster stamping) and 23 (your own calendar server).
+
+## At a glance: today and later
+
+| | Today | Later |
+|---|---|---|
+| What it is | Proof of handover: "my old key passes to this post-quantum key", timestamped in Bitcoin | same, plus its own holder for the post-quantum key |
+| Post-quantum key | ✔ `mldsa44-ed25519`, a passphrase-protected file | ✔ also `ssh-mldsa87-p384` inside the Secure Enclave (10) |
+| Touch ID / Apple Watch | ✔ unlocks the key file's passphrase (11) | ✔ per signature with the key in the chip (10); quantum-safe lock (27) |
+| Notification on every key use | ✘ | ✔ `keyanchor-mac` (10, 12) |
+| Security keys (YubiKey and others) | ✔ as the classical key (`sk-` keys) | ✔ the post-quantum key too, once devices support it (10) |
+| Keys held by other apps | ✔ any SSH agent | ✔ |
+| Lets other tools use its key (`ssh`, git signing) | ✘ | ✔ optional, standard agent protocol (10) |
+| Bitcoin decides who was first | ✔ | ✔ |
+| Replace and revoke keys, with proof | ✔ | ✔ also onto the chip key (10) |
+| Release and git-history signatures | ✔ `countersign` | ✔ |
+| Verify: CLI, GitHub Action, browser page, JavaScript | ✔ | ✔ GitLab CI and Forgejo Actions too (24, 25) |
+| Identity hosts | ✔ GitHub, GitLab, Codeberg, Forgejo, Gitea | ✔ SourceHut, Launchpad (26) |
+| Mac app | Finder right-click and Touch ID helper (11, 16) | ✔ `keyanchor-mac` cask (12) |
+| Linux | ✔ | ✔; native Windows once its OpenSSH reaches 10.6 (18) |
 
 ## 9. Post-quantum time server (optional, extra evidence)
 
