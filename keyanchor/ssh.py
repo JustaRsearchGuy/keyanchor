@@ -63,8 +63,8 @@ def key_type(public_key: str) -> str:
 
 def public_key_of(path: str) -> str:
     pub = path if path.endswith(".pub") else path + ".pub"
-    try:
-        with open(pub, encoding="ascii") as fh:
+    try:  # only type and base64 count; the comment may be any UTF-8 (Secretive: "x@secretive.Ann’s-MacBook.local")
+        with open(pub, encoding="utf-8", errors="replace") as fh:
             return parse_public_key(fh.read())
     except OSError as exc:
         raise SshError(f"cannot read public key {pub}: {exc}") from exc

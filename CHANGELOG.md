@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
+## 0.3.1
+
+Fix for keys with non-ASCII comments, such as Secretive's. Update with `brew upgrade keyanchor` or
+`pipx upgrade keyanchor`.
+
+- **Public keys with non-ASCII comments** no longer stop `init` with "'ascii' codec can't decode", and `setup`
+  no longer skips them in `~/.ssh`. Secretive names keys after the Mac (`…@secretive.Ann’s-MacBook-Air.local`).
+
 ## 0.3.0
 
 Faster checks you choose, and a check page in the browser. Update with `brew upgrade keyanchor` or

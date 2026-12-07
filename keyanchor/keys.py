@@ -85,9 +85,9 @@ def discover(home: str = "~", env_sock: Optional[str] = None, configured: Option
             found.setdefault(public, LocalKey(public, label, agent=sock))
     for pub_path in sorted(glob.glob(os.path.join(os.path.expanduser(home), ".ssh", "*.pub"))):
         try:
-            with open(pub_path, encoding="ascii") as fh:
+            with open(pub_path, encoding="utf-8", errors="replace") as fh:  # comments may be non-ASCII
                 public = parse_public_key(fh.read())
-        except (OSError, SshError, UnicodeDecodeError):
+        except (OSError, SshError):
             continue
         private = pub_path[:-4] if os.path.exists(pub_path[:-4]) else None
         key = found.setdefault(public, LocalKey(public, "~/.ssh/" + os.path.basename(pub_path)[:-4]))

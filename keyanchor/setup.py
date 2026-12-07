@@ -418,9 +418,9 @@ def _local_pq(store: Store) -> Optional[str]:
     local = {}
     for pub in glob.glob(os.path.join(os.path.expanduser("~"), ".ssh", "*.pub")):
         try:
-            with open(pub, encoding="ascii") as fh:
+            with open(pub, encoding="utf-8", errors="replace") as fh:  # comments may be non-ASCII
                 local[parse_public_key(fh.read())] = pub[:-4]
-        except (OSError, UnicodeDecodeError, SshError):
+        except (OSError, SshError):
             continue
     for item in reversed(holders):
         path = local.get(item.statement["pq_key"])

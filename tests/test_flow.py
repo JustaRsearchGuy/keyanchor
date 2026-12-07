@@ -572,6 +572,21 @@ class FlowTest(unittest.TestCase):
         self.assertIn("approve the signature in Bitwarden", out)
         self.assertNotIn("tip:", out)
 
+    def test_public_key_with_non_ascii_comment_is_accepted(self):
+        # Secretive names keys after the Mac, e.g. "Ann’s MacBook Air": a curly apostrophe in the .pub comment.
+        pub = self.classical + ".pub"
+        with open(pub, encoding="utf-8") as fh:
+            key_type, b64 = fh.read().split()[:2]
+        with open(pub, "w", encoding="utf-8") as fh:
+            fh.write(f"{key_type} {b64} test@secretive.Ann’s-MacBook-Air.local\n")
+        code, out = self.run_cli("init", "--classical", self.classical, "--pq", self.pq1, "--no-stamp")
+        self.assertEqual(code, 0, out)
+        home = os.path.join(self.tmp.name, "home")
+        os.makedirs(os.path.join(home, ".ssh"))
+        shutil.copy(pub, os.path.join(home, ".ssh", "id_ed25519.pub"))
+        found = keys_discover(home=home, env_sock="", configured="")
+        self.assertEqual([k.public for k in found], [f"{key_type} {b64}"])
+
     def test_init_finds_github_key_in_agent_and_signs_through_it(self):
         sock, classical = self._agent_holding_classical_only()
         with self._isolated_discover(sock), \
