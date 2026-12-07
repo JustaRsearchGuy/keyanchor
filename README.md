@@ -47,6 +47,12 @@ wallet, no coins. Keep a backup of the new private key and its passphrase; only 
   <img src="docs/showcase.svg" alt="Terminal: keyanchor verify --ref v0.2.0 passes for the real release (quantum-safe, proven since Bitcoin block 978,942); a mirror copy of v0.2.0 with one added line in scripts/brew-formula.sh is refuted" width="720">
 </p>
 
+## Check any repository
+
+Open the **[check page](https://justarsearchguy.github.io/keyanchor/)**, type `owner/repo` (GitHub, GitLab or
+Codeberg) and press Check. It verifies the project's proofs in your browser and links each one to its Bitcoin
+transaction. Nothing is uploaded. [Try it on keyanchor itself](https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor).
+
 ## Why
 
 Once quantum computers break today's SSH keys, a forger can sign a fake "here's my new post-quantum key"
