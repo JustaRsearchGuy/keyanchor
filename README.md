@@ -53,6 +53,10 @@ Open the **[check page](https://justarsearchguy.github.io/keyanchor/)**, type `o
 Codeberg) and press Check. It verifies the project's proofs in your browser and links each one to its Bitcoin
 transaction. Nothing is uploaded. [Try it on keyanchor itself](https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor).
 
+<p align="center">
+  <a href="https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor"><img src="docs/check-page.png" alt="The check page for JustaRsearchGuy/keyanchor: proof loaded from GitHub, 6 signatures valid, 6 Bitcoin blocks confirmed by two explorers, verdict Verified; the key binding in block 978,942 and releases v0.1.0 to v0.3.0, each with links to its Bitcoin transaction and block" width="560"></a>
+</p>
+
 ## Why
 
 Once quantum computers break today's SSH keys, a forger can sign a fake "here's my new post-quantum key"
