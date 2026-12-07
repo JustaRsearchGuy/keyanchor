@@ -32,8 +32,9 @@ test("this repository's bundle.json verifies with block times, transactions and 
   const bundle = new Uint8Array(readFileSync(`${ROOT}.keyanchor/bundle.json`))
   const steps = []
   const report = await verifyBundle(bundle, { onStep: async (name) => { steps.push(name) } })
-  assert.deepEqual(steps, ["signatures", "blocks"]) // nothing pending: no calendar is asked
-  assert.equal(report.overall, "verified")
+  // The newest release may still wait for Bitcoin, so the overall verdict is not pinned; the binding is.
+  assert.ok(steps.includes("signatures") && steps.includes("blocks"))
+  assert.ok(["verified", "pending"].includes(report.overall))
   const binding = report.results.get("720044be3505c30f2ccd666d252f8dbc85321f5ab35daf10b0fbb5fdc3f212a6").anchor
   assert.equal(binding.height, 978942)
   assert.equal(binding.txid, "51bd7115f47517dc9126468270580ea5edc6ba4337ebdd9effc95c986a137c28")

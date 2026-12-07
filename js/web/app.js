@@ -130,13 +130,14 @@ async function onStep(name, info) {
       tokens ? `. ${plural(tokens, "time-server token")}: check with the keyanchor command line` : "")
     startStep("Asking Bitcoin")
   } else if (name === "calendars") {
-    const count = (s) => info.asked.filter((a) => a.status === s)
-    const fetched = count("fetched"), waiting = count("pending"), failed = count("error")
+    // Calendars send no CORS header with their 404 "not finished yet", so in a browser a refused request and a
+    // proof Bitcoin has not confirmed look the same: both are reported as not finished, never as an outage.
+    const fetched = info.asked.filter((a) => a.status === "fetched").length
+    const notYet = info.asked.length - fetched
     const parts = []
-    if (fetched.length) parts.push(`${fetched.length} fetched`)
-    if (waiting.length) parts.push(`${waiting.length} still waiting`)
-    parts.push(...failed.map((a) => a.detail))
-    step(fetched.length ? "verified" : waiting.length ? "pending" : "unverifiable", "Calendars", parts.join(" · "))
+    if (fetched) parts.push(`${fetched} finished proof${fetched === 1 ? "" : "s"} fetched`)
+    if (notYet) parts.push("not finished yet, usually 1 to 3 hours after signing")
+    step(fetched ? "verified" : "pending", "Calendars", parts.join(" · "))
     startStep("Asking two block explorers")
   } else if (name === "blocks") {
     const anchors = results.map((r) => r.anchor)
