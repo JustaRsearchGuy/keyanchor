@@ -28,6 +28,9 @@ signing key.
 | 18 | Native Windows: once Microsoft's OpenSSH for Windows reaches 10.6, a Windows CI job, then Windows Hello unlock (the counterpart of 11) | 👀 waiting for OpenSSH 10.6 on Windows; WSL works meanwhile | [#10](https://github.com/JustaRsearchGuy/keyanchor/issues/10) |
 | 19 | Freeze the whole history: one SHA-256 fingerprint over every commit, anchored once, checked by `verify` | ✅ 0.2.0: `countersign --history` / `verify --history` | [#6](https://github.com/JustaRsearchGuy/keyanchor/issues/6) |
 | 20 | Beyond GitHub: GitLab, Codeberg, Forgejo and Gitea (also self-hosted) as the place that vouches for your SSH key | ✅ 0.2.0: `init --forge https://HOST/YOUR_USERNAME` | [#8](https://github.com/JustaRsearchGuy/keyanchor/issues/8) |
+| 21 | `verify` fetches finished Bitcoin proofs itself, so a downloaded bundle does not stay pending until its publisher updates it | 📋 planned for 0.3 |  |
+| 22 | Faster stamping: ask the calendars in parallel; warn when Python cannot reach all of them | 📋 planned for 0.3 |  |
+| 23 | Fast anchor: your own Bitcoin transaction instead of the free calendars, about 10 minutes for a small fee | 💡 on demand |  |
 
 Every open item has an issue: comment there, or add a 👍 to vote; *on demand* items are built when
 people ask. [Milestones](https://github.com/JustaRsearchGuy/keyanchor/milestones) show what each release holds.
@@ -50,8 +53,9 @@ speaks the standards: RFC 3161 time-stamp tokens signed with ML-DSA as specified
 - keyanchor itself will not run a public time server: verifiers would have to trust its operator, which
   is weaker evidence than Bitcoin.
 
-Public post-quantum time-stamp authorities are still rare; this item starts when a user needs it and a
-trustworthy provider exists.
+Public post-quantum time-stamp authorities are still rare. This item starts when a user needs it and an
+officially supervised provider (for example a qualified trust service provider on an EU trusted list) issues
+post-quantum tokens.
 
 ## 10. Post-quantum key on a hardware device
 
@@ -193,6 +197,29 @@ does not depend on where the code is hosted.
 a `forge` entry next to `github` in `identity` (SPEC §3), with the host, user, URL and the keys found.
 Verifiers check it the same way as `github`; older verifiers ignore the new entry and still check the
 signatures and the Bitcoin anchor.
+
+## 21. Fetch finished proofs while verifying
+
+A fresh timestamp is a calendar's promise for the first hours. Today a recipient sees *pending* until the
+publisher runs `keyanchor upgrade` (or merges the automatic pull request of item 13) and publishes again.
+`verify` will ask the calendars for the finished proof itself, use it for that check only and never write
+it anywhere. The signatures are checked first, locally, so the answer "signatures valid, Bitcoin pending"
+stays instant.
+
+## 22. Faster stamping
+
+`stamp` asks the four calendars one after another, which takes about 5 seconds, longer when one hangs. It
+will ask them in parallel and still keep every answer, because more calendars make the proof more robust.
+Apple's built-in Python 3.9 cannot open a TLS 1.3 connection, so it silently loses the busiest calendar;
+keyanchor will say so and suggest Homebrew's Python.
+
+## 23. Fast anchor
+
+The free calendars bundle many timestamps into one Bitcoin transaction, which is why a proof takes 1 to 3
+hours. Users with a Bitcoin wallet could send their own transaction instead: about 10 minutes to the first
+block, for a fee of a few cents at today's rates. The result is a normal OpenTimestamps proof, so verifiers
+do not change and Bitcoin still decides. keyanchor would drive the user's wallet as an outside tool, the
+way it drives `ssh-keygen`, and never hold coins itself.
 
 ## Not planned
 

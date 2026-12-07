@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
   explorer needed, for steady badges. keyanchor's own badge uses it.
 - Block explorer and calendar lookups retry a rate limit (HTTP 429), a server error or a network error
   twice before the check counts as unverifiable; stamping requests are never repeated.
+- The suggested schedule for fetching Bitcoin proofs (`mode: upgrade`) runs every 30 minutes instead of
+  every 4 hours, so a finished proof shows up hours sooner. keyanchor's own repository uses it.
 
 ## 0.2.1
 

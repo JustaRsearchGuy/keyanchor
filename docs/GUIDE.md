@@ -359,7 +359,7 @@ the action do it on a schedule. When a proof is finished it opens a pull request
 name: keyanchor upgrade
 on:
   schedule:
-    - cron: "17 */4 * * *"   # every 4 hours
+    - cron: "7,37 * * * *"   # every 30 minutes
   workflow_dispatch:         # plus a "Run workflow" button
 permissions:
   contents: write            # push the proof branch
