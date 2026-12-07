@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual rerun (`gh workflow run ci`): a run that hits a GitHub startup_failure cannot be retried.
+  workflow_dispatch:
 
 permissions:
   contents: read
