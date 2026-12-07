@@ -54,7 +54,7 @@ Codeberg) and press Check. It verifies the project's proofs in your browser and 
 transaction. Nothing is uploaded. [Try it on keyanchor itself](https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor).
 
 <p align="center">
-  <a href="https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor"><img src="docs/check-page.png" alt="The check page for JustaRsearchGuy/keyanchor: proof loaded from GitHub, 6 signatures valid, 6 Bitcoin blocks confirmed by two explorers, verdict Verified; the key binding in block 978,942 and releases v0.1.0 to v0.3.0, each with links to its Bitcoin transaction and block" width="560"></a>
+  <a href="https://justarsearchguy.github.io/keyanchor/?repo=JustaRsearchGuy/keyanchor"><img src="docs/check-page.png" alt="The check page for JustaRsearchGuy/keyanchor: proof loaded from GitHub, 6 signatures valid, 6 Bitcoin blocks confirmed by two explorers, verdict Verified; the key binding in block 978,942 and releases v0.1.0 to v0.3.0, each with links to its Bitcoin transaction and block" width="760"></a>
 </p>
 
 ## Why
