@@ -32,3 +32,8 @@ updates them in the same change.
 ## Test
 `python3 -m unittest discover -s tests -t .` — flow tests need `ssh-keygen` with final `mldsa44-ed25519`
 keys (OpenSSH ≥ 10.6) and skip without it; CI builds OpenSSH 10.6p2 so they always run there.
+
+## CI
+A run that ends as `startup_failure` with no jobs is a GitHub Actions outage, not this repo (check
+githubstatus.com). GitHub never retries it and the README badges stay red until the next run on `main`:
+`gh workflow run ci.yml --ref main` and `gh workflow run keyanchor.yml --ref main` once Actions is back.

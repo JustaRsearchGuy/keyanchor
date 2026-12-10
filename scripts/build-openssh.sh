@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build ssh-keygen from a pinned, checksum-verified OpenSSH release (post-quantum signatures need >= 10.4;
+# Build ssh-keygen from a pinned, checksum-verified OpenSSH release (post-quantum signatures need >= 10.6;
 # CI runner images ship older ones). Prints the directory holding ssh-keygen. Usage: build-openssh.sh WORKDIR
 set -euo pipefail
 OPENSSH=openssh-10.6p2
