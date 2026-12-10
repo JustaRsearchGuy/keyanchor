@@ -274,6 +274,53 @@ Run `keyanchor finder on` again after you move that folder. To remove both actio
 keyanchor finder off
 ```
 
+## Lock a file for someone
+
+keyanchor signs; it does not encrypt. For a file only one person can open, use
+[age](https://age-encryption.org) (1.3 or newer: its keys are post-quantum, ML-KEM-768 + X25519) and let
+keyanchor answer what age cannot: *is this really that person's key?* On a Mac: `brew install age`.
+
+**The person who will receive files, once.** Make a key, keep the secret half outside any repository behind a
+passphrase, and vouch for the public half with your post-quantum key:
+
+```sh
+age-keygen -o lock-key.txt
+age-keygen -y lock-key.txt > age-recipient.txt
+age -p -o ~/lock-key.age lock-key.txt && rm lock-key.txt
+keyanchor countersign --pq ~/.ssh/id_mldsa44_ed25519 --file age-recipient.txt
+```
+
+Commit `age-recipient.txt` and `.keyanchor/` and push. Back up `~/lock-key.age` and its passphrase: without
+them, files locked for you are lost for good.
+
+**The person who sends a file.** In a clone of that repository, check the key first, then lock:
+
+```sh
+keyanchor verify --file age-recipient.txt
+age -R age-recipient.txt -o contract.pdf.age contract.pdf
+```
+
+`verify` must say that the file matches a countersignature of the identity you expect, and end verified (or
+pending, during the first hours before Bitcoin confirms). If someone swapped the key file, it ends refuted:
+do not lock. Send `contract.pdf.age` any way you like.
+
+**Opening it:**
+
+```sh
+age -d -i ~/lock-key.age -o contract.pdf contract.pdf.age
+```
+
+To show who locked the file, the sender signs `contract.pdf.age` like any other file (*Sign with keyanchor* in
+Finder, or `countersign --file`) and sends the proof along; age itself does not say who a file is from.
+
+What this does not do:
+
+- A lost key or passphrase cannot be replaced: what was locked for it stays locked.
+- A key stolen later opens every file ever locked for it.
+- A mirror can show an older key file with its valid countersignature; compare the publisher's fingerprint
+  with a source you trust, as for every keyanchor proof.
+- age refuses to mix post-quantum and older keys in one file and warns about older ones; keep it that way.
+
 ## Ship the proof with your releases
 
 People who download only `app.tar.gz` from a release page have no `.keyanchor/` folder. Attach the whole
