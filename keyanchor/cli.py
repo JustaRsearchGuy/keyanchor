@@ -519,7 +519,12 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         render.say(sys.stdout, None, "next: run `keyanchor upgrade` again later")
         return EXIT_CODES["pending"]
     # Celebrate only what `verify` accepts: signatures, key types and the Bitcoin block headers themselves.
-    report = _verify_online(store, None)
+    try:
+        report = _verify_online(store, None)
+    except SshError as exc:  # the proofs are stored; only this machine (a CI image, say) cannot check signatures
+        render.say(sys.stdout, None, f"all Bitcoin proofs fetched; not verified here: {exc}")
+        render.say(sys.stdout, None, "next: commit .keyanchor/")
+        return 0
     safe = render.quantum_safe(report)
     if safe:
         print(render.panel(safe, render.use_color(sys.stdout), render.use_unicode(sys.stdout)))
@@ -799,8 +804,14 @@ def cmd_unlock(args: argparse.Namespace) -> int:
     _pq_key(path)
     tool = unlock.helper()
     if args.action == "status":
-        state = "on" if unlock.is_on(path) else "off"
-        render.say(sys.stdout, VERIFIED if state == "on" else None, f"Touch ID is {state} for {_home(path)}")
+        on = unlock.is_on(path)
+        render.say(sys.stdout, VERIFIED if on else None, f"Touch ID is {'on' if on else 'off'} for {_home(path)}")
+        if on:
+            version = unlock.lock_version(path)
+            render.say(sys.stdout, None, f"lock: {unlock.describe_lock(version)}")
+            if version == 1:
+                render.say(sys.stdout, None, "`keyanchor unlock on` moves it to ML-KEM-768 + P-256" if unlock.newest_lock() >= 2
+                           else "the post-quantum lock (ML-KEM-768 + P-256) needs macOS 26 or later")
         render.say(sys.stdout, None, f"helper: {_home(tool)}" if tool else
                    "helper: not installed (macOS only; Homebrew installs it)")
         return 0
@@ -808,13 +819,21 @@ def cmd_unlock(args: argparse.Namespace) -> int:
         raise CliError("Touch ID unlock needs macOS; elsewhere the key keeps its passphrase")
     if args.action == "on":
         if unlock.is_on(path):
-            render.say(sys.stdout, VERIFIED, "Touch ID is already on for this key")
+            version, newest = unlock.lock_version(path), unlock.newest_lock()
+            if version is not None and version < newest:  # an older lock: re-lock, the key itself stays the same
+                render.say(sys.stdout, None, f"moving the lock to {unlock.describe_lock(newest)}; any backup you have "
+                                             "stays valid")
+                render.say(sys.stdout, None, "Touch ID will ask twice: to open the old lock, then to test the new one")
+                render.say(sys.stdout, VERIFIED, f"lock: {unlock.describe_lock(unlock.upgrade_lock(path))}")
+                return 0
+            render.say(sys.stdout, VERIFIED, f"Touch ID is already on for this key · lock: {unlock.describe_lock(version)}")
             return 0
         current = _current_passphrase(path)
         render.say(sys.stdout, None, "any backup you have (key file + this passphrase) stays valid")
         render.say(sys.stdout, None, "Touch ID will ask once, to test the lock before the key is changed")
         unlock.enable(path, current)
         render.say(sys.stdout, VERIFIED, "Touch ID is on: signing asks for your fingerprint instead of the passphrase")
+        render.say(sys.stdout, None, f"lock: {unlock.describe_lock(unlock.lock_version(path))}")
         return 0
     new = getpass.getpass("  New passphrase for the key: ")
     if not new or new != getpass.getpass("  Same passphrase again: "):
@@ -1010,7 +1029,7 @@ EXAMPLES = {
                    "  eval \"$(keyanchor completions zsh)\"",
     "init": "key found in your agent, 1Password or ~/.ssh:\n"
             "  keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519\n"
-            "GitLab, Codeberg, Forgejo or Gitea:\n"
+            "GitLab, Codeberg, Forgejo, Gitea, SourceHut (https://sr.ht/~YOU) or Launchpad (https://launchpad.net/~YOU):\n"
             "  keyanchor init --forge https://codeberg.org/YOUR_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519\n"
             "without a host check:\n"
             "  keyanchor init --classical ~/.ssh/id_ed25519 --pq ~/.ssh/id_mldsa44_ed25519",
@@ -1114,8 +1133,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--comment", help="comment for a generated key")
     p.add_argument("--github", metavar="USER", help="embed and check the user's published GitHub keys")
     p.add_argument("--forge", metavar="URL", help="the same for another host: your profile page, e.g. "
-                                                  "https://codeberg.org/YOUR_USERNAME or "
-                                                  "https://gitlab.example.com/YOUR_USERNAME")
+                                                  "https://codeberg.org/YOUR_USERNAME, "
+                                                  "https://gitlab.example.com/YOUR_USERNAME, "
+                                                  "https://sr.ht/~YOUR_USERNAME or https://launchpad.net/~YOUR_USERNAME")
     p.add_argument("--github-source", choices=("auto", "signing", "auth"), default="auto",
                    help="which GitHub key list to check: signing keys, login (auth) keys, "
                         "or auto: signing keys first, then login keys")

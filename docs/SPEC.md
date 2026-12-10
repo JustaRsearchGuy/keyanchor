@@ -60,9 +60,11 @@ verify it, so accepting it would make verdicts depend on the verifier's OpenSSH 
 `identity` (binding, optional): `{"github": {"user", "source", "url", "fetched_at", "keys"}}` where
 `source` is `signing` (commit-signing keys API) or `auth` (login keys) and `keys` is the sorted list of
 normalized public keys fetched at `fetched_at`; or `{"forge": {"host", "user", "url", "fetched_at", "keys"}}`
-for another host (GitLab, Codeberg, Forgejo, Gitea, also self-hosted), where `url` is the HTTPS
-`<profile>.keys` list that was fetched. Verifiers that do not know an entry ignore it. `claims` (optional):
-object of string values, e.g. `{"dns": "_keyanchor.example.com"}`; informational.
+for another host (GitLab, Codeberg, Forgejo, Gitea, also self-hosted; SourceHut; Launchpad), where `url` is the
+HTTPS key list that was fetched: `<profile>.keys`, `https://meta.sr.ht/~USER.keys` for SourceHut or
+`https://launchpad.net/~USER/+sshkeys` for Launchpad, and `user` is the name without `~`. Verifiers that do
+not know an entry ignore it. `claims` (optional): object of string values, e.g.
+`{"dns": "_keyanchor.example.com"}`; informational.
 
 `items` (countersign) entries:
 

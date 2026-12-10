@@ -1,8 +1,9 @@
 """Touch ID unlock for the post-quantum key on macOS (roadmap item 11).
 
 The key stays an OpenSSH key file. Its passphrase becomes a long random value that nobody types; the
-`keyanchor-unlock` helper keeps it locked by a Secure Enclave key and hands it to `ssh-keygen` (as
+`keyanchor-unlock` helper keeps it locked by Secure Enclave keys and hands it to `ssh-keygen` (as
 SSH_ASKPASS) only after Touch ID, Apple Watch or the login password. Signatures do not change at all.
+The lock is version 2 (ML-KEM-768 + P-256, roadmap item 27) on macOS 26 or later, else version 1 (P-256).
 
 Turning it on never puts the key at risk: the random passphrase is locked and Touch ID is tested before
 the key file is re-encrypted, and the existing backup (file + current passphrase) stays valid, because
@@ -10,6 +11,7 @@ re-encrypting changes the file's wrapping, not the key."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import secrets
 import shlex
@@ -66,6 +68,39 @@ def _private_key_public(key_path: str) -> Optional[str]:
 def is_on(key_path: str) -> bool:
     public = _private_key_public(key_path)
     return bool(public and os.path.exists(wrap_file(public)))
+
+
+LOCKS = {1: "P-256 only (version 1, classical)", 2: "ML-KEM-768 + P-256 (version 2, post-quantum)"}
+
+
+def lock_version(key_path: str) -> Optional[int]:
+    """Version of this key's lock, read from the lock file itself (no Touch ID); None when Touch ID is off or the
+    file is not a lock file."""
+    public = _private_key_public(key_path)
+    if not public:
+        return None
+    try:
+        with open(wrap_file(public), encoding="utf-8") as fh:
+            version = json.load(fh).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return version if type(version) is int else None
+
+
+def describe_lock(version: Optional[int]) -> str:
+    if version is None:
+        return "unreadable lock file"
+    return LOCKS.get(version, f"version {version}, unknown to this keyanchor")
+
+
+def newest_lock() -> int:
+    """The lock version the helper writes on this Mac: 2 where the Secure Enclave has ML-KEM-768 (macOS 26 or
+    later), else 1. A helper older than version 2 has no `lock-version` and counts as 1."""
+    try:
+        answer = _run_helper(["lock-version"]).strip()
+    except UnlockError:
+        return 1
+    return int(answer) if answer.isdigit() else 1
 
 
 def signing_env(key_path: str) -> Optional[Dict[str, str]]:
@@ -233,6 +268,39 @@ def enable(key_path: str, current: str) -> None:
         if _opens_quietly(key_path, current):
             os.remove(target)
         raise
+
+
+def upgrade_lock(key_path: str) -> Optional[int]:
+    """Move this key's lock to the newest version the helper writes here (1 → 2: ML-KEM-768 + P-256). The new lock
+    holds a fresh random passphrase, so nothing the old lock protected opens the key file afterwards. Same order as
+    enable(): the new lock must open before the key file changes. Touch ID asks twice (old lock, then the new one).
+    Returns the lock version now in place."""
+    target = wrap_file(public_key_of(key_path))
+    if not os.path.exists(target):
+        raise UnlockError("Touch ID is not on for this key")
+    old = _run_helper(["reveal", target]).rstrip("\n")
+    fresh = target + ".new"
+    if os.path.exists(fresh) and not opens(key_path, old):
+        # An earlier move was cut off after the key file changed: the lock left beside is the one that opens it.
+        if not opens(key_path, _run_helper(["reveal", fresh]).rstrip("\n")):
+            raise UnlockError("neither lock opens the key; nothing changed (restore the key from your backup)")
+        os.replace(fresh, target)
+        return lock_version(key_path)
+    random = secrets.token_urlsafe(32)
+    try:
+        _run_helper(["create", fresh], stdin=random)
+        if _run_helper(["reveal", fresh]).rstrip("\n") != random:  # the new lock really opens
+            raise UnlockError("the new lock did not give the passphrase back unchanged; the old lock stays")
+        reencrypt(key_path, old, random)
+        os.replace(fresh, target)
+    except BaseException:  # keep the lock that opens the key; when that is unclear, keep both (Ctrl+C can land anywhere)
+        if _opens_quietly(key_path, old):
+            if os.path.exists(fresh):
+                os.remove(fresh)
+        elif _opens_quietly(key_path, random):
+            os.replace(fresh, target)
+        raise
+    return lock_version(key_path)
 
 
 def disable(key_path: str, new: str) -> None:

@@ -15,6 +15,21 @@ class ActionMetadataTest(unittest.TestCase):
         self.assertLess(len(top.get("description", "")), 125)  # the Marketplace rejects longer ones
         self.assertRegex(text, r"(?m)^branding:\n  icon: \S+\n  color: \S+$")
 
+    def test_auto_commit_is_an_opt_in_input_passed_to_the_upgrade_step(self):
+        with open(ACTION, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertRegex(text, r'(?m)^  auto-commit:\n    description: .*contents: write.*\n    default: "false"$')
+        upgrade = text[text.index("    - name: Upgrade"):]
+        self.assertIn("        KA_AUTO_COMMIT: ${{ inputs.auto-commit }}\n", upgrade)
+        self.assertIn("steps.upgrade.outputs.commit", text)
+
+    def test_the_action_ships_no_symlinks(self):
+        # Forgejo's runner copies the Action's files twice in host mode and fails on a link that is already there.
+        root = os.path.dirname(ACTION)
+        for folder in ("bin", "scripts", "keyanchor"):
+            for path, _, names in os.walk(os.path.join(root, folder)):
+                self.assertEqual([n for n in names if os.path.islink(os.path.join(path, n))], [], path)
+
 
 class ActionScriptTest(unittest.TestCase):
     """scripts/action-verify.sh with a stand-in keyanchor that records its arguments."""
@@ -245,3 +260,69 @@ class ActionUpgradeTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("contents: write", summary)
         self.assertEqual(self.gh_calls(), [])
+
+    def test_auto_commit_pushes_onto_the_branch_without_a_pull_request(self):
+        head = self.git(self.work, "rev-parse", "HEAD")
+        proc, out, summary = self.run_upgrade("anchor", KA_AUTO_COMMIT="true")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        main = self.git(self.remote, "rev-parse", "refs/heads/main")
+        self.assertEqual(out, {"status": "upgraded", "commit": main})
+        self.assertEqual(self.git(self.remote, "rev-parse", main + "^"), head)  # one commit on top, no force
+        self.assertEqual(self.git(self.remote, "diff", "--name-only", head, main).splitlines(),
+                         [".keyanchor/headers/900000.hdr", ".keyanchor/statements/a.ots"])
+        self.assertIn(f"Committed the new proofs to main: {main}", summary)
+        self.assertEqual(self.remote_branch(), "")  # no proof branch
+        self.assertEqual(self.gh_calls(), [])  # no pull request
+
+    def test_auto_commit_only_when_exactly_true(self):
+        for value in ("false", "True", "yes", ""):
+            with self.subTest(value):
+                proc, out, _ = self.run_upgrade("anchor", KA_AUTO_COMMIT=value, FAKE_BLOCK=str(900000 + len(value)))
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn("pull-request", out)
+                self.fresh_checkout()
+        self.assertEqual(len(self.git(self.remote, "rev-list", "refs/heads/main").splitlines()), 1)
+
+    def test_auto_commit_leaves_a_moved_branch_alone(self):
+        other = os.path.join(self.tmp.name, "other")
+        self.git(self.tmp.name, "clone", "-q", self.remote, other)
+        self.git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "moved")
+        self.git(other, "push", "-q", "origin", "main")
+        moved = self.git(self.remote, "rev-parse", "refs/heads/main")
+        proc, out, summary = self.run_upgrade("anchor", KA_AUTO_COMMIT="true")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)  # a warning, the next run retries
+        self.assertEqual(out, {"status": "error"})
+        self.assertIn("main moved during the run", summary)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/heads/main"), moved)  # never force-pushed
+
+    def test_auto_commit_without_write_access_fails_the_job(self):
+        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\necho 'protected branch' >&2\nexit 1\n")
+        os.chmod(hook, 0o755)
+        proc, out, summary = self.run_upgrade("anchor", KA_AUTO_COMMIT="true")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("contents: write", summary)
+        self.assertNotIn("commit", out)
+
+    def test_auto_commit_refuses_a_detached_checkout(self):
+        # A pull request's merge commit or a tag is not a branch tip: its child must never land on the default branch.
+        before = self.git(self.remote, "rev-parse", "refs/heads/main")
+        self.git(self.work, "checkout", "-q", "--detach")
+        proc, out, summary = self.run_upgrade("anchor", KA_AUTO_COMMIT="true")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("auto-commit needs a branch checkout", summary)
+        self.assertNotIn("commit", out)
+        self.assertEqual(self.git(self.remote, "rev-parse", "refs/heads/main"), before)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_pull_request_mode_on_forgejo_or_gitea_says_to_use_auto_commit(self):
+        for runner in ("FORGEJO_ACTIONS", "GITEA_ACTIONS"):
+            with self.subTest(runner):
+                proc, out, summary = self.run_upgrade("anchor", **{runner: "true"})
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("set auto-commit: true", summary)
+                self.assertEqual(self.gh_calls(), [])
+        proc, out, _ = self.run_upgrade("anchor", KA_AUTO_COMMIT="true", FORGEJO_ACTIONS="true")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(out["status"], "upgraded")

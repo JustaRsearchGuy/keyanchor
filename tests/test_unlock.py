@@ -1,8 +1,9 @@
-"""Touch ID unlock (roadmap item 11) end to end, with a stand-in helper.
+"""Touch ID unlock (roadmap items 11 and 27) end to end, with a stand-in helper.
 
 The real helper needs a Secure Enclave and a finger; its cryptography is tested in macos/unlock (swift test).
 The stand-in keeps the passphrase in its file and answers exactly like the real one, including a declined
-Touch ID, so everything keyanchor and ssh-keygen do around it runs for real, on every platform."""
+Touch ID and the lock version it writes (FAKE_LOCK_VERSION: 1, 2, or "old" for a helper without
+`lock-version`), so everything keyanchor and ssh-keygen do around it runs for real, on every platform."""
 import contextlib
 import io
 import json
@@ -20,6 +21,9 @@ from tests.test_flow import HAVE_PQ
 
 FAKE_HELPER = r'''#!/usr/bin/env python3
 import json, os, sys
+lock = os.environ.get("FAKE_LOCK_VERSION", "1")
+if sys.argv[1:] == ["lock-version"] and lock != "old":  # no Touch ID needed
+    print(lock); sys.exit(0)
 if os.environ.get("FAKE_TOUCH_ID") == "decline":
     sys.stderr.write("keyanchor-unlock: Touch ID was cancelled\n"); sys.exit(1)
 if os.environ.get("KEYANCHOR_UNLOCK_MODE") == "askpass":  # how ssh-keygen calls it: argv[1] is only the prompt
@@ -29,11 +33,13 @@ if os.environ.get("KEYANCHOR_UNLOCK_MODE") == "askpass":  # how ssh-keygen calls
 cmd = sys.argv[1]
 if cmd == "create":
     with open(sys.argv[2], "w") as fh:
-        json.dump({"version": 1, "passphrase": sys.stdin.read().rstrip("\n")}, fh)
+        json.dump({"version": int(lock) if lock.isdigit() else 1, "passphrase": sys.stdin.read().rstrip("\n")}, fh)
     os.chmod(sys.argv[2], 0o600)
 elif cmd == "reveal":
     with open(sys.argv[2]) as fh:
         print(json.load(fh)["passphrase"])
+else:
+    sys.stderr.write("keyanchor-unlock: usage: keyanchor-unlock create FILE | reveal FILE\n"); sys.exit(1)
 '''
 
 
@@ -221,6 +227,135 @@ class UnlockTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("no backup made", out)
         self.assertFalse(os.path.exists(self.key + ".backup"))
+
+    # Roadmap item 27: version 2 locks the passphrase with ML-KEM-768 + P-256; version 1 (P-256) keeps working.
+
+    def _status(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["unlock", "status", "--key", self.key]), 0)
+        return out.getvalue()
+
+    def _on_again(self, lock):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": lock}), mock.patch.object(cli.sys, "platform", "darwin"), \
+                mock.patch.object(cli.getpass, "getpass", side_effect=AssertionError("asked for a passphrase")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cli.main(["unlock", "on", "--key", self.key])
+        return code, out.getvalue()
+
+    def _lock_folder(self):
+        return sorted(os.listdir(os.path.dirname(self.wrap())))
+
+    def test_status_says_which_lock(self):
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": "2"}):
+            unlock.enable(self.key, "old secret")
+            self.assertEqual(unlock.lock_version(self.key), 2)
+            status = self._status()
+        self.assertIn("lock: ML-KEM-768 + P-256 (version 2, post-quantum)", status)
+        self.assertNotIn("unlock on` moves it", status)
+
+    def test_status_of_a_version_1_lock_says_how_to_move_on(self):
+        unlock.enable(self.key, "old secret")
+        self.assertEqual(unlock.lock_version(self.key), 1)
+        status = self._status()
+        self.assertIn("lock: P-256 only (version 1, classical)", status)
+        self.assertIn("needs macOS 26 or later", status)  # this helper writes version 1 only
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": "2"}):
+            self.assertIn("`keyanchor unlock on` moves it to ML-KEM-768 + P-256", self._status())
+
+    def test_unlock_on_moves_a_version_1_lock_to_version_2(self):
+        unlock.enable(self.key, "old secret")
+        with open(self.wrap()) as fh:
+            old = json.load(fh)["passphrase"]
+        code, out = self._on_again("2")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Touch ID will ask twice", out)
+        self.assertIn("lock: ML-KEM-768 + P-256 (version 2, post-quantum)", out)
+        self.assertEqual(unlock.lock_version(self.key), 2)
+        self.assertFalse(_opens_with(self.key, old))  # nothing the old lock held opens the key any more
+        self.assertEqual(self._lock_folder(), [os.path.basename(self.wrap())])
+        sign(self.key, "test", b"data", unlock=unlock.signing_env(self.key))
+        code, out = self._on_again("2")  # nothing left to move
+        self.assertEqual(code, 0, out)
+        self.assertIn("Touch ID is already on for this key", out)
+        self.assertIn("lock: ML-KEM-768 + P-256 (version 2", out)
+
+    def test_a_helper_without_version_2_leaves_the_lock_alone(self):
+        unlock.enable(self.key, "old secret")
+        with open(self.wrap()) as fh:
+            before = fh.read()
+        for lock in ("1", "old"):  # this Mac writes version 1 only; a helper from before `lock-version`
+            code, out = self._on_again(lock)
+            self.assertEqual(code, 0, out)
+            self.assertIn("Touch ID is already on for this key", out)
+            self.assertIn("lock: P-256 only (version 1", out)
+        with open(self.wrap()) as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_a_declined_touch_id_while_moving_keeps_the_old_lock(self):
+        unlock.enable(self.key, "old secret")
+        with open(self.wrap()) as fh:
+            before = fh.read()
+        real = unlock._run_helper
+
+        def decline_the_new_lock(args, stdin=None):
+            if args[0] == "reveal" and args[1].endswith(".new"):
+                raise unlock.UnlockError("Touch ID was cancelled")
+            return real(args, stdin)
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": "2"}), \
+                mock.patch.object(unlock, "_run_helper", side_effect=decline_the_new_lock):
+            with self.assertRaises(unlock.UnlockError):
+                unlock.upgrade_lock(self.key)
+        with open(self.wrap()) as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(self._lock_folder(), [os.path.basename(self.wrap())])  # no half-made lock left behind
+        sign(self.key, "test", b"data", unlock=unlock.signing_env(self.key))
+
+    def test_ctrl_c_while_moving_the_lock_never_strands_the_key(self):
+        unlock.enable(self.key, "old secret")
+        real = unlock.reencrypt
+
+        def switch_then_ctrl_c(*args, **kwargs):
+            real(*args, **kwargs)
+            raise KeyboardInterrupt
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": "2"}), \
+                mock.patch.object(unlock, "reencrypt", side_effect=switch_then_ctrl_c):
+            with self.assertRaises(KeyboardInterrupt):
+                unlock.upgrade_lock(self.key)
+        self.assertEqual(unlock.lock_version(self.key), 2)  # the key uses the new passphrase: the new lock stays
+        self.assertEqual(self._lock_folder(), [os.path.basename(self.wrap())])
+        sign(self.key, "test", b"data", unlock=unlock.signing_env(self.key))
+
+    def test_a_move_cut_off_after_the_key_changed_is_finished_next_time(self):
+        # Killed between the key file's switch and the lock's rename: only the lock left beside opens the key.
+        unlock.enable(self.key, "old secret")
+        real = unlock.reencrypt
+
+        def switch_then_die(*args, **kwargs):
+            real(*args, **kwargs)
+            raise KeyboardInterrupt
+        with mock.patch.dict(os.environ, {"FAKE_LOCK_VERSION": "2"}):
+            with mock.patch.object(unlock, "reencrypt", side_effect=switch_then_die), \
+                    mock.patch.object(unlock, "_opens_quietly", return_value=False):
+                with self.assertRaises(KeyboardInterrupt):
+                    unlock.upgrade_lock(self.key)
+            self.assertEqual(unlock.lock_version(self.key), 1)  # the stale lock is still in place
+            self.assertEqual(len(self._lock_folder()), 2)
+            self.assertEqual(unlock.upgrade_lock(self.key), 2)  # adopted, not overwritten
+        self.assertEqual(self._lock_folder(), [os.path.basename(self.wrap())])
+        sign(self.key, "test", b"data", unlock=unlock.signing_env(self.key))
+
+    def test_a_damaged_lock_file_is_a_status_line_not_a_crash(self):
+        unlock.enable(self.key, "old secret")
+        for content in ("not json", "[]", '{"version": "2"}', '{"version": true}', ""):
+            with open(self.wrap(), "w") as fh:
+                fh.write(content)
+            self.assertIsNone(unlock.lock_version(self.key))
+            self.assertIn("lock: unreadable lock file", self._status())
+        with open(self.wrap(), "w") as fh:
+            json.dump({"version": 3}, fh)
+        self.assertIn("lock: version 3, unknown to this keyanchor", self._status())
 
 
 class HelperDiscoveryTest(unittest.TestCase):

@@ -4,11 +4,39 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 [Semantic Versioning](https://semver.org). Before 1.0, minor versions may change the format (with a new
 `schema`).
 
-## Unreleased
+## 0.4.0
 
+Automation written by the setup, more identity hosts, and a post-quantum Touch ID lock. Update with
+`brew upgrade keyanchor` or `pipx upgrade keyanchor`. If `verify` ever said "refuted" on a machine with an
+OpenSSH older than 10.6, that was this version's last fix, not a forgery.
+
+- **Setup adds the automation:** when the repository is on GitHub, the guided setup offers the two workflows
+  (a check on every push with a badge, and a scheduled job that collects finished Bitcoin proofs), pinned to
+  the installed version. Existing files are never replaced without asking. The menu has the same item.
+- **Action `auto-commit`** (default off): in `mode: upgrade` it commits finished proofs to the branch instead of
+  opening a pull request. Needs `contents: write`, never force-pushes; if the branch moved, the next run
+  retries. New output: `commit`.
+- **GitLab:** setup writes a ready `.gitlab-ci.yml` (scheduled `keyanchor upgrade`, then commit) and prints the
+  token and schedule steps GitLab does not let keyanchor do. Run on gitlab.com's own runners.
+- **Forgejo and Codeberg:** the Action runs on Forgejo's runner when `uses:` holds its full address
+  (`https://github.com/JustaRsearchGuy/keyanchor@v0.4.0`); the guide lists what differs. Collecting proofs there
+  needs `auto-commit: true`, and the Action now says so instead of failing in GitHub's `gh`. `bin/ka` is a file,
+  not a link, which Forgejo's runner could not copy twice.
+- **`init --forge`** accepts SourceHut (`https://sr.ht/~USER`) and Launchpad (`https://launchpad.net/~USER`).
+  The stored identity format is unchanged. A malformed URL now ends with an error message, not a traceback,
+  and a pasted key-list address (`…/USER.keys`) asks for the profile page.
+- **Touch ID unlock, post-quantum lock:** on macOS 26 or later the passphrase is locked with ML-KEM-768 and
+  P-256 together in the Secure Enclave (lock version 2). Older macOS keeps version 1, which keeps working.
+  `keyanchor unlock status` shows the version; `keyanchor unlock on` moves a version 1 lock to version 2.
+- **The Touch ID prompt names what is signed and the program that asked** ("…, started from Terminal"), and
+  each signature shows a notification. Signing still works when notifications are off.
 - **Without a network, `verify` gives up quickly:** a host that could not be reached at all (no route, no DNS,
   timed out) after its retries is not asked again in the same run. A CI runner without network once needed
   49 minutes to report "unverifiable".
+- **An OpenSSH older than 10.6 no longer makes `verify` say "refuted":** such an `ssh-keygen` (stock macOS,
+  Debian) rejects every post-quantum signature, and valid proofs were reported as forged. `verify` now stops
+  with "cannot check post-quantum signatures" and how to get a newer OpenSSH (exit 2, unverifiable); `upgrade`
+  still stores the proofs it fetched.
 
 ## 0.3.1
 

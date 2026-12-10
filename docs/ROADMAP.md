@@ -31,10 +31,10 @@ signing key.
 | 21 | `verify` fetches finished Bitcoin proofs itself, so a downloaded bundle does not stay pending until its publisher updates it | ✅ 0.3.0: `verify` asks the calendars, `--no-fetch` |  |
 | 22 | Faster stamping: ask the calendars in parallel; warn when Python cannot reach all of them | ✅ 0.3.0 |  |
 | 23 | Fast anchor: your own Bitcoin transaction instead of the free calendars, about 10 minutes for a small fee | ✅ 0.3.0: your own calendar server with `--calendar` sends the transactions |  |
-| 24 | Setup adds the automation: one question writes the check and proof workflows, finished proofs stored without a pull request (`auto-commit`) | 📋 planned for 0.4 |  |
-| 25 | Automation beyond GitHub: a GitLab CI template; test the Action on Codeberg/Forgejo Actions | 📋 planned for 0.4 |  |
-| 26 | More identity hosts: SourceHut and Launchpad (both publish users' SSH keys; tested) | 📋 planned for 0.4 |  |
-| 27 | Quantum-safe Touch ID unlock: lock the passphrase with ML-KEM-768 in the Secure Enclave (macOS 26+), together with today's P-256; say plainly in GUIDE and SECURITY.md what older macOS gets | 📋 planned for 0.4 |  |
+| 24 | Setup adds the automation: one question writes the check and proof workflows, finished proofs stored without a pull request (`auto-commit`) | ✅ 0.4.0: asked by the setup, also in the menu |  |
+| 25 | Automation beyond GitHub: a GitLab CI template; test the Action on Codeberg/Forgejo Actions | ✅ 0.4.0: `.gitlab-ci.yml` written by the setup; the Action runs on Forgejo's runner (local run; 👀 Codeberg's own runners untested) |  |
+| 26 | More identity hosts: SourceHut and Launchpad (both publish users' SSH keys) | ✅ 0.4.0: `init --forge https://sr.ht/~YOU` or `https://launchpad.net/~YOU` |  |
+| 27 | Quantum-safe Touch ID unlock: lock the passphrase with ML-KEM-768 in the Secure Enclave (macOS 26+), together with today's P-256; say plainly in GUIDE and SECURITY.md what older macOS gets | ✅ 0.4.0: lock version 2; `keyanchor unlock on` moves an older lock |  |
 | 28 | Pending requests window in `keyanchor-mac`: every signing request waiting for Touch ID, with the asking app, approve or deny | 💡 with 12, on demand |  |
 | 29 | Agent forwarding: use the shared key on a remote server over `ssh -A`, every use approved on the Mac | 💡 with 12, on demand |  |
 | 30 | OpenSSH certificates for the shared key (companies that sign user keys with a CA) | 💡 with 12, on demand |  |
@@ -52,6 +52,9 @@ with the hardware key (10), once OpenSSH releases `ssh-mldsa87-p384`.
 **0.3.0** (released 2026-12-07) brought 7 (JavaScript verifier), 8 (check page), 9 (time servers you trust), 21
 (`verify` fetches finished proofs), 22 (faster stamping) and 23 (your own calendar server).
 
+**0.4.0** (released 2026-12-10) brought 24 (setup adds the automation, `auto-commit`), 25 (GitLab job), 26 (SourceHut and Launchpad)
+and 27 (post-quantum Touch ID lock).
+
 ## At a glance: today and later
 
 | | Today | Later |
@@ -68,8 +71,8 @@ with the hardware key (10), once OpenSSH releases `ssh-mldsa87-p384`.
 | Bitcoin decides who was first | ✔ | ✔ |
 | Replace and revoke keys, with proof | ✔ | ✔ also onto the chip key (10) |
 | Release and git-history signatures | ✔ `countersign` | ✔ |
-| Verify: CLI, GitHub Action, browser page, JavaScript | ✔ | ✔ GitLab CI and Forgejo Actions too (24, 25) |
-| Identity hosts | ✔ GitHub, GitLab, Codeberg, Forgejo, Gitea | ✔ SourceHut, Launchpad (26) |
+| Verify: CLI, GitHub Action, browser page, JavaScript | ✔ also on Forgejo's runner; proofs also collected by a GitLab job (25) | ✔ |
+| Identity hosts | ✔ GitHub, GitLab, Codeberg, Forgejo, Gitea, SourceHut, Launchpad | ✔ |
 | Mac app | Finder right-click and Touch ID helper (11, 16) | ✔ `keyanchor-mac` cask (12) |
 | Linux | ✔ | ✔; native Windows once its OpenSSH reaches 10.6 (18) |
 
@@ -288,20 +291,22 @@ way it drives `ssh-keygen`, and never hold coins itself. Possible today with the
 
 ## 24. Setup adds the automation
 
-Today the guided setup never adds the GitHub workflows: a user has to find them in the guide and copy two
-files. The setup will ask once, when the repository is on GitHub, and write `.github/workflows/keyanchor.yml`
+The guided setup asks once, when the repository is on GitHub, and writes `.github/workflows/keyanchor.yml`
 (a check on every push, with a badge) and `keyanchor-upgrade.yml` (collects finished Bitcoin proofs), pinned to
-the installed version. A new Action option, `auto-commit`, stores finished proofs directly instead of opening a
-pull request; it needs write permission for the workflow, so it stays a choice. The menu gets the same item
-for people who skipped it.
+the installed version. The Action option `auto-commit` stores finished proofs directly instead of opening a
+pull request; it needs write permission for the workflow, so it stays a choice. The menu has the same item
+for people who skipped it. ✅ 0.4.0.
 
 ## 25. Automation beyond GitHub
 
-Signing, stamping and collecting proofs already work the same on every host; only the automation is
-GitHub-only. GitLab gets a ready `.gitlab-ci.yml` with a scheduled job (`keyanchor upgrade`, then commit); the
-schedule itself is one click in GitLab's settings that keyanchor cannot make, so the setup prints the steps.
-Forgejo Actions (Codeberg, self-hosted Forgejo) are close to GitHub Actions: the existing Action gets a real
-test run there before it is documented as working.
+Signing, stamping and collecting proofs work the same on every host; only the automation was GitHub-only.
+On GitLab the setup writes a ready `.gitlab-ci.yml` with a scheduled job (`keyanchor upgrade`, then commit); the
+schedule and the access token are settings in GitLab that keyanchor cannot make, so the setup prints the steps.
+✅ 0.4.0; the job ran on gitlab.com's own runners (2026-12-10): it fetched a finished proof, committed and pushed
+it. Forgejo Actions (Codeberg, self-hosted Forgejo): the Action ran on forgejo-runner 13.3 (a local runner)
+for the check and for the proof job; it needs its full address in `uses:`, see the
+[guide](GUIDE.md#automation-on-gitlab). A run on Codeberg's own runners, and a proof commit pushed to a Forgejo
+server, are still to be tested.
 
 ## 26. More identity hosts
 
@@ -312,9 +317,9 @@ Which hosts publish a user's SSH keys as a plain list (checked 2026-12-07):
 | GitHub | `github.com/USER.keys` | ✅ `--github` |
 | GitLab (gitlab.com and self-hosted, e.g. salsa.debian.org, gitlab.freedesktop.org) | `HOST/USER.keys` | ✅ `--forge` |
 | Codeberg, Forgejo, Gitea | `HOST/USER.keys` | ✅ `--forge` |
-| Gogs | `HOST/USER.keys` (format answers; not yet seen with a user who has keys) | likely works with `--forge`, untested |
-| SourceHut | `meta.sr.ht/~USER.keys` | planned: the `~` in the name is rejected today |
-| Launchpad | `launchpad.net/~USER/+sshkeys` | planned: different address pattern |
+| Gogs | `HOST/USER.keys`, same format (read in Gogs' source; try.gogs.io answers, no public user with keys seen) | ✅ `--forge`, not run against a real key |
+| SourceHut | `meta.sr.ht/~USER.keys` | ✅ 0.4.0: `--forge https://sr.ht/~USER` |
+| Launchpad | `launchpad.net/~USER/+sshkeys` | ✅ 0.4.0: `--forge https://launchpad.net/~USER` |
 | Bitbucket, Gitee, Pagure | no public key list | not possible without an account login |
 
 ## 27. Touch ID unlock and quantum computers
@@ -324,10 +329,11 @@ computers do not break in practice. With Touch ID unlock on (item 11), the `keya
 passphrase locked by a Secure Enclave **P-256** key, a classical key: someone who has a copy of the disk **and** a
 working quantum computer could in theory unlock the passphrase without the user.
 
-macOS 26 added post-quantum keys inside the Secure Enclave (CryptoKit `SecureEnclave.MLKEM768`). The helper will
-lock the passphrase with both, ML-KEM-768 and P-256, so breaking one is not enough. On macOS before 26 it stays
-P-256 only, and the guide and SECURITY.md will say so: there, Touch ID is convenience, and keeping the passphrase
-only is the strongest choice. Item 10 (the post-quantum signing key itself in hardware) stays separate.
+macOS 26 added post-quantum keys inside the Secure Enclave (CryptoKit `SecureEnclave.MLKEM768`). The helper
+locks the passphrase with both, ML-KEM-768 and P-256, so breaking one is not enough (lock version 2). On macOS
+before 26 it stays P-256 only, and the guide and SECURITY.md say so: there, Touch ID is convenience, and keeping
+the passphrase only is the strongest choice. Item 10 (the post-quantum signing key itself in hardware) stays
+separate. ✅ 0.4.0.
 
 ## 28–32. Key holder extras in `keyanchor-mac`
 

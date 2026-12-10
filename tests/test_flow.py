@@ -8,6 +8,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -508,6 +509,32 @@ class FlowTest(unittest.TestCase):
         code, out = self._upgrade()
         self.assertNotIn("QUANTUM-SAFE", out)
         self.assertIn("verification says refuted", out)
+
+    def test_an_ssh_keygen_older_than_10_6_is_never_reported_as_a_forgery(self):
+        # Stock macOS and Debian ship older ones: they reject every post-quantum signature. That is "cannot
+        # check here", not "refuted"; and `upgrade` (run in CI images) still stores the proofs it fetched.
+        address = self.new_statement("init", "--classical", self.classical, "--pq", self.pq1)
+        self.anchor(address, 100)
+        old = os.path.join(self.tmp.name, "old-ssh-keygen")
+        with open(old, "w") as fh:
+            fh.write("#!" + sys.executable + "\nimport os, sys\na = sys.argv[1:]\n"
+                     "if 'mldsa44-ed25519' in a: sys.exit('unknown key type mldsa44-ed25519')\n"
+                     "if a[:2] == ['-Y', 'verify'] and 'ssh-mldsa44-ed25519 ' in open(a[a.index('-f') + 1]).read():\n"
+                     "    sys.exit(255)\n"
+                     f"os.execv({shutil.which(ssh_keygen())!r}, ['ssh-keygen'] + a)\n")
+        os.chmod(old, 0o755)
+        with mock.patch.dict(os.environ, {"KEYANCHOR_SSH_KEYGEN": old}):
+            with mock.patch.object(ots, "esplora_lookup", return_value=lambda height: self.blocks[height]):
+                code, out = self.run_cli("verify")
+            self.assertEqual(code, 2, out)
+            self.assertIn("cannot check post-quantum signatures", out)
+            self.assertNotIn("REFUTED", out)
+            self.assertNotIn("does not verify", out)
+            code, out = self._upgrade()
+            self.assertEqual(code, 0, out)
+            self.assertIn("all Bitcoin proofs fetched; not verified here", out)
+        code, out = self._upgrade()  # the real one still checks
+        self.assertIn("QUANTUM-SAFE", out)
 
     def test_hostile_bundle_cannot_write_outside_its_folder(self):
         for name in ("../evil.json", "/tmp/evil.json", "a" * 64 + ".json\n", "x.sh"):

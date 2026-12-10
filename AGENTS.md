@@ -19,8 +19,9 @@ verification algorithm: `docs/SPEC.md`; workflow: `CONTRIBUTING.md`.
 `keyanchor/canon.py` canonical JSON · `ots.py` OpenTimestamps (parse/serialize/stamp/upgrade/verify) ·
 `ssh.py` ssh-keygen wrapper · `gitmanifest.py` SHA-256 tree manifest · `store.py` on-disk statements and
 field validation · `verify.py` chain resolution and content checks · `keys.py` finds local keys (agents,
-1Password, ~/.ssh) and matches them to GitHub · `render.py` what people see (terminal,
-Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh` (`mode: upgrade`: `scripts/action-upgrade.sh`): the GitHub Action;
+1Password, ~/.ssh) and matches them to GitHub · `forge.py` identity hosts (`--forge`) · `automation.py` the
+GitHub workflows and GitLab job setup writes · `unlock.py` Touch ID unlock (Swift helper in `macos/unlock`) ·
+`render.py` what people see (terminal, Markdown, JSON) · `cli.py` commands. `action.yml` + `scripts/action-verify.sh` (`mode: upgrade`: `scripts/action-upgrade.sh`): the GitHub Action;
 `scripts/build-openssh.sh`: pinned post-quantum `ssh-keygen` for CI; `scripts/demo.sh` + `scripts/ansi2svg.py`
 regenerate the user-guide screenshot `docs/demo.svg` from a real run; `scripts/showcase.sh` records the README's
 animated `docs/showcase.svg` (verify this repo's real v0.2.0, then a tampered mirror). Runner from a checkout: `bin/keyanchor`.

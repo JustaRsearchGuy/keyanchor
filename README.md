@@ -86,12 +86,12 @@ hand-over that came first.
 
 | Area | Supported |
 |---|---|
-| Identity | GitHub, GitLab, Codeberg, Forgejo, Gitea (also self-hosted), or none |
+| Identity | GitHub, GitLab, Codeberg, Forgejo, Gitea (also self-hosted), SourceHut, Launchpad, or none |
 | Systems | macOS, Linux; Windows through WSL |
 | SSH keys | Ed25519, ECDSA, RSA, hardware keys (`sk-`) |
 | Post-quantum key | ML-DSA-44 + Ed25519 (OpenSSH 10.6) |
 | Checking | command line, GitHub Action, Finder right-click, [web page](https://justarsearchguy.github.io/keyanchor/) |
-| Not yet | Bitbucket, SourceHut, native Windows, post-quantum key in hardware |
+| Not yet | Bitbucket, native Windows, post-quantum key in hardware |
 
 | Timestamp | Time | You trust |
 |---|---|---|

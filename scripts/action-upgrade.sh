@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Body of the keyanchor GitHub Action in `mode: upgrade`: fetch finished Bitcoin proofs and propose them as a
-# pull request from one fixed branch. Waiting proofs and unreachable calendars are normal, never a failed job.
+# pull request from one fixed branch, or with `auto-commit: true` push them as a commit onto the branch the job
+# runs on. Waiting proofs and unreachable calendars are normal, never a failed job.
 set -uo pipefail
 KA="python3 $GITHUB_ACTION_PATH/bin/keyanchor"
 BRANCH=keyanchor/bitcoin-proofs
@@ -20,6 +21,10 @@ auth_git() {
 
 [ -d "$KA_DIR" ] || fail "no keyanchor folder at $KA_DIR (set the dir input)"
 git rev-parse --is-inside-work-tree > /dev/null 2>&1 || fail "not a git checkout; run actions/checkout first"
+# Forgejo and Gitea run this Action too, but the pull request below is made with GitHub's gh.
+if [ "${KA_AUTO_COMMIT:-false}" != true ] && [ -n "${FORGEJO_ACTIONS:-}${GITEA_ACTIONS:-}" ]; then
+  fail "pull requests with the proofs need GitHub; here set auto-commit: true (and permissions: contents: write)"
+fi
 
 log=$($KA --dir "$KA_DIR" upgrade 2>&1)
 code=$?
@@ -37,6 +42,11 @@ if [ -z "$(git status --porcelain --untracked-files=all -- "$KA_DIR")" ]; then
 fi
 
 base=$(git symbolic-ref -q --short HEAD)
+# A detached HEAD (tag, commit, pull request) is not the tip of a branch: pushing its child onto the default
+# branch would carry along whatever else it holds.
+if [ "${KA_AUTO_COMMIT:-false}" = true ] && [ -z "$base" ]; then
+  fail "auto-commit needs a branch checkout, not a tag, a commit or a pull request; nothing committed"
+fi
 if [ -z "$base" ] || [ "$base" = "$BRANCH" ]; then  # detached HEAD, or run on the proof branch itself
   base=$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef --jq .defaultBranchRef.name) \
     || fail "cannot find the default branch with gh"
@@ -46,6 +56,21 @@ fi
 git add -A -- "$KA_DIR" || fail "git add failed"
 tree=$(git write-tree) || fail "git write-tree failed"
 commit=$(git commit-tree "$tree" -p HEAD -m "keyanchor: add Bitcoin proofs") || fail "git commit failed"
+
+if [ "${KA_AUTO_COMMIT:-false}" = true ]; then
+  # Fast-forward only, never --force: a branch that moved during the run is left alone and the next run retries.
+  if ! auth_git push -q origin "$commit:refs/heads/$base"; then
+    depth=$([ "$(git rev-parse --is-shallow-repository)" = true ] && echo --depth=1 || true)
+    if auth_git fetch -q $depth origin "+refs/heads/$base" 2> /dev/null && \
+       [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD)" ]; then
+      echo "::warning title=keyanchor::$base moved during the run; nothing committed, the next run tries again"
+      finish error "$base moved during the run; nothing committed. The next run tries again."
+    fi
+    fail "cannot push to $base; the workflow needs permissions: contents: write, and a protected branch must allow GitHub Actions to push"
+  fi
+  echo "commit=$commit" >> "$GITHUB_OUTPUT"
+  finish upgraded "Committed the new proofs to $base: $commit"
+fi
 
 body=$(printf '%s\n' "Finished Bitcoin proofs for \`$KA_DIR\`, fetched by \`keyanchor upgrade\`. Merge to keep them." \
   "" '```text' "$log" '```' "" "Run: $SERVER/$GITHUB_REPOSITORY/actions/runs/${GITHUB_RUN_ID:-}")

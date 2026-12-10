@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from typing import Callable, List, Optional, Tuple
 
+from . import __version__
 from .ssh import SshError, parse_public_key
 
 USER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
@@ -18,7 +19,7 @@ class GithubError(Exception):
 
 
 def _get(url: str, accept: str) -> Optional[bytes]:
-    request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "keyanchor/0.1"})
+    request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": f"keyanchor/{__version__}"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             return response.read(1 << 20)

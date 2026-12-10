@@ -7,7 +7,7 @@ branding:
 
 inputs:
   mode:
-    description: "verify (default) checks the proofs; upgrade fetches finished Bitcoin proofs and opens a pull request with them."
+    description: "verify (default) checks the proofs; upgrade fetches finished Bitcoin proofs and opens a pull request with them (or commits them, with auto-commit)."
     default: verify
   dir:
     description: Folder with the keyanchor proofs.
@@ -30,8 +30,11 @@ inputs:
   trust-tsa:
     description: "Paths to PEM certificate files of time servers to trust, one per line: statements waiting for Bitcoin with a valid post-quantum token from one become provisional. Needs OpenSSL 3.5 or newer on the runner; otherwise tokens are not counted."
     default: ""
+  auto-commit:
+    description: "mode upgrade: true commits finished proofs directly to the branch the job runs on instead of opening a pull request. Needs permissions: contents: write."
+    default: "false"
   token:
-    description: "Token for mode upgrade to push the proof branch and open the pull request (needs contents: write and pull-requests: write)."
+    description: "Token for mode upgrade to push the proof branch and open the pull request (needs contents: write and pull-requests: write), or with auto-commit to push the commit (contents: write)."
     default: ${{ github.token }}
 
 outputs:
@@ -39,8 +42,11 @@ outputs:
     description: "verify: verified, provisional, pending, unverifiable or refuted. upgrade: upgraded, pending, unchanged or error."
     value: ${{ steps.verify.outputs.status || steps.upgrade.outputs.status }}
   pull-request:
-    description: "mode upgrade: URL of the open pull request with the new proofs (empty when nothing changed)."
+    description: "mode upgrade: URL of the open pull request with the new proofs (empty when nothing changed or with auto-commit)."
     value: ${{ steps.upgrade.outputs.pull-request }}
+  commit:
+    description: "mode upgrade with auto-commit: the commit with the new proofs, pushed to the branch (empty when nothing changed)."
+    value: ${{ steps.upgrade.outputs.commit }}
 
 runs:
   using: composite
@@ -76,4 +82,5 @@ runs:
       env:
         KA_DIR: ${{ inputs.dir }}
         KA_TOKEN: ${{ inputs.token }}
+        KA_AUTO_COMMIT: ${{ inputs.auto-commit }}
       run: bash "$GITHUB_ACTION_PATH/scripts/action-upgrade.sh"

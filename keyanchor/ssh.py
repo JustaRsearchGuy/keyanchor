@@ -86,7 +86,15 @@ def sign(key_path: str, namespace: str, data: bytes, agent: Optional[str] = None
     return proc.stdout
 
 
+CANNOT_CHECK_PQ = ("this ssh-keygen cannot check post-quantum signatures, so nothing can be verified here: install "
+                   "OpenSSH >= 10.6 next to your system one (macOS: `brew install openssh && brew unlink openssh`; "
+                   "keyanchor finds it by itself) or point KEYANCHOR_SSH_KEYGEN at its ssh-keygen")
+_checks_pq: Dict[str, bool] = {}  # per ssh-keygen: asked once, and only after a post-quantum check failed
+
+
 def verify(public_key: str, namespace: str, data: bytes, signature: bytes) -> bool:
+    """False: the signature is not valid. SshError: this ssh-keygen cannot tell, because it is older than
+    OpenSSH 10.6 and rejects every post-quantum signature; that must never read as a forgery."""
     with tempfile.TemporaryDirectory() as tmp:
         allowed = os.path.join(tmp, "allowed_signers")
         sig_path = os.path.join(tmp, "data.sig")
@@ -94,11 +102,20 @@ def verify(public_key: str, namespace: str, data: bytes, signature: bytes) -> bo
             fh.write(f'keyanchor namespaces="{namespace}" {public_key}\n')
         with open(sig_path, "wb") as fh:
             fh.write(signature)
-        proc = subprocess.run(
-            [ssh_keygen(), "-Y", "verify", "-f", allowed, "-I", "keyanchor", "-n", namespace, "-s", sig_path],
-            input=data,
-            capture_output=True,
-        )
+        try:
+            proc = subprocess.run(
+                [ssh_keygen(), "-Y", "verify", "-f", allowed, "-I", "keyanchor", "-n", namespace, "-s", sig_path],
+                input=data,
+                capture_output=True,
+            )
+        except OSError as exc:
+            raise SshError(f"cannot run {ssh_keygen()} ({exc.strerror}); keyanchor needs OpenSSH >= 10.6") from exc
+    if proc.returncode != 0 and key_type(public_key) in PQ_KEY_TYPES:
+        tool = ssh_keygen()
+        if tool not in _checks_pq:
+            _checks_pq[tool] = pq_key_type_made() in PQ_KEY_TYPES
+        if not _checks_pq[tool]:
+            raise SshError(CANNOT_CHECK_PQ)
     return proc.returncode == 0
 
 

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
-from . import headers
+from . import __version__, headers
 
 HEADER_MAGIC = b"\x00OpenTimestamps\x00\x00Proof\x00\xbf\x89\xe2\xe8\x84\xe8\x92\x94"
 FILE_VERSION = 1
@@ -62,7 +62,7 @@ CALENDAR_HOST_PATTERNS: Tuple[str, ...] = (
 DEFAULT_EXPLORER = "https://blockstream.info/api"
 # Independent operators; online verification needs both to report the same block (roadmap item 14).
 DEFAULT_EXPLORERS = (DEFAULT_EXPLORER, "https://mempool.space/api")
-USER_AGENT = "keyanchor/0.1"
+USER_AGENT = f"keyanchor/{__version__}"
 _URI_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._\-/]*)?$")
 # A calendar server on this machine (a test server, or otsd before its reverse proxy) may use plain HTTP.
 LOOPBACK = ("localhost", "127.0.0.1", "::1")

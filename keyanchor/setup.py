@@ -11,7 +11,7 @@ import sys
 import time
 from typing import Callable, List, Optional
 
-from . import __version__, cli, finder, ots, render, unlock
+from . import __version__, automation, cli, finder, ots, render, unlock
 from .cli import (DEFAULT_PQ_KEY, HANDLED_ERRORS, CliError, _home, _upgrade_all, cmd_backup, cmd_bundle,
                   cmd_countersign, cmd_finder, cmd_init, cmd_revoke, cmd_rotate, cmd_unlock, cmd_verify)
 from .prompt import Cancelled, ask, choose, confirm
@@ -122,6 +122,7 @@ def _onboard(args: argparse.Namespace, store: Store) -> int:
             except HANDLED_ERRORS as exc:  # the binding is done; Touch ID can be turned on later
                 render.say(sys.stderr, UNVERIFIABLE, f"Touch ID not turned on: {exc}")
                 render.say(sys.stdout, None, "later: `keyanchor` → Touch ID unlock")
+    _offer_automation(args)
     print()
     render.say(sys.stdout, PENDING, "done for now: Bitcoin confirms your link in a few hours")
     render.say(sys.stdout, None, "keep .keyanchor/ with your project (commit it) so anyone can verify you")
@@ -149,6 +150,10 @@ def _menu(args: argparse.Namespace, store: Store) -> int:
             handlers.append(_touch_id)
             actions.append(f"Finder right-click ({'on' if finder.is_on() else 'off'})")
             handlers.append(_finder)
+        repo = automation.find(args.dir)
+        if repo:  # only where keyanchor can write the files: a GitHub or GitLab origin, after the Mac items
+            actions.append(f"{repo.kind} automation ({'on' if automation.present(repo) else 'off'})")
+            handlers.append(_automation)
         actions.append("Quit")
         try:
             pick = choose("What do you want to do?", actions, danger=(REVOKE,), silent=(len(handlers),))
@@ -374,6 +379,97 @@ def _finder(args: argparse.Namespace, store: Store) -> None:
         render.say(sys.stdout, None, "the Finder actions stay")
         return
     cmd_finder(argparse.Namespace(action="off", files=[], dir=args.dir, dir_given=True))
+
+
+GITHUB_WAYS = ("Yes: finished proofs come as a pull request you review and merge",
+               "Yes: finished proofs are committed directly (the workflow gets write access to your code)",
+               "No, not now")
+
+
+def _offer_automation(args: argparse.Namespace) -> None:
+    """Asked once in the first run, only where keyanchor can write the files; the menu has it for later. Given
+    up or failed, it must not hide the steps after it: the binding is already done."""
+    repo = automation.find(args.dir)
+    if not repo:
+        return
+    print()
+    try:
+        _add_automation(repo)
+        return
+    except (Cancelled, KeyboardInterrupt):
+        print()
+    except OSError as exc:
+        render.say(sys.stderr, REFUTED, f"{exc.strerror}: {exc.filename}")
+    render.say(sys.stdout, None, f"later: `keyanchor` → {repo.kind} automation")
+
+
+def _automation(args: argparse.Namespace, store: Store) -> None:
+    repo = automation.find(args.dir)
+    if repo:
+        _add_automation(repo)
+
+
+def _add_automation(repo: automation.Repo) -> None:
+    """Writes the workflows (GitHub) or .gitlab-ci.yml (GitLab), pinned to this keyanchor; never replaces a file
+    without asking. Then the steps only the user can do on the host."""
+    if repo.kind == automation.GITHUB:
+        pick = choose("Add GitHub workflows? They check every push and collect finished Bitcoin proofs", GITHUB_WAYS)
+        if pick == len(GITHUB_WAYS) - 1:
+            render.say(sys.stdout, None, "no workflows added")
+            return
+        auto_commit = pick == 1
+    else:
+        if not confirm(f"Add {automation.GITLAB_CI}? It collects finished Bitcoin proofs every 4 hours and commits them"):
+            render.say(sys.stdout, None, f"no {automation.GITLAB_CI} added")
+            return
+        auto_commit = True
+    files = automation.files_for(repo, __version__, auto_commit)
+    written, kept = automation.write(repo, files, lambda path: confirm(f"{path} already exists. Replace it?",
+                                                                       default=False))
+    for path, _ in files:
+        if path in written:
+            render.say(sys.stdout, VERIFIED, f"wrote {path} (keyanchor {__version__})")
+        elif path in kept:
+            render.say(sys.stdout, None, f"kept your {path}; the keyanchor version is in the guide")
+        else:
+            render.say(sys.stdout, None, f"{path} is already up to date")
+    if repo.kind == automation.GITHUB:
+        _github_steps(repo, auto_commit)
+    else:
+        _gitlab_steps(repo)
+
+
+def _github_steps(repo: automation.Repo, auto_commit: bool) -> None:
+    base = f"https://github.com/{repo.slug}" if repo.slug.count("/") == 1 else ""
+    if auto_commit:
+        render.say(sys.stdout, None, "finished proofs are committed by github-actions[bot]; a protected branch must "
+                                     "allow GitHub Actions to push")
+    else:
+        render.say(sys.stdout, None, "once: Settings → Actions → General → Workflow permissions → tick \"Allow GitHub "
+                                     "Actions to create and approve pull requests\""
+                                     + (f" ({base}/settings/actions)" if base else ""))
+    if base:
+        render.say(sys.stdout, None, "badge for your README:")
+        print(f"  [![keyanchor]({base}/actions/workflows/keyanchor.yml/badge.svg)]"
+              f"({base}/actions/workflows/keyanchor.yml)")
+    render.say(sys.stdout, None, "next: commit .github/workflows/ and push")
+
+
+def _gitlab_steps(repo: automation.Repo) -> None:
+    """The schedule and the token are settings keyanchor cannot make: print them as numbered steps."""
+    base = f"https://{repo.host}/{repo.slug}/-" if repo.slug else ""
+    steps = [
+        "Settings → Access tokens: add a project access token, role Maintainer, scope write_repository"
+        + (f" ({base}/settings/access_tokens)" if base else ""),
+        "Settings → CI/CD → Variables: add that token as KEYANCHOR_TOKEN, masked"
+        + (f" ({base}/settings/ci_cd)" if base else ""),
+        f"Build → Pipeline schedules → New schedule: \"{automation.SCHEDULE}\" (every 4 hours), your default branch"
+        + (f" ({base}/pipeline_schedules)" if base else ""),
+        f"commit {automation.GITLAB_CI} and push",
+    ]
+    render.say(sys.stdout, None, "then, in GitLab (keyanchor cannot do these for you):")
+    for number, step in enumerate(steps, 1):
+        print(f"  {number}. {step}")
 
 
 def _replace(args: argparse.Namespace, store: Store) -> None:

@@ -45,7 +45,8 @@ be recalled from Bitcoin, so revoke the key first (`keyanchor` → *Revoke my ke
 
 **Waiting for Bitcoin:** run `keyanchor upgrade` (or the menu's *Check my status*) a few hours after
 stamping. On GitHub, the Action can do that for you and open a pull request
-([how](#fetch-the-bitcoin-proofs-automatically)). Until then, `keyanchor verify` asks the calendars itself
+([how](#fetch-the-bitcoin-proofs-automatically)); on GitLab, a scheduled job ([how](#automation-on-gitlab)).
+Until then, `keyanchor verify` asks the calendars itself
 ([details](#use-without-the-menu)). Faster anchors: [your own calendar server](#your-own-calendar-server).
 
 ## Use without the menu
@@ -60,7 +61,9 @@ keyanchor init --github YOUR_GITHUB_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
 git add .keyanchor && git commit -m "keyanchor: bind post-quantum key"
 ```
 
-Not on GitHub? Your profile page on GitLab, Codeberg, Forgejo or Gitea (also self-hosted) works the same:
+Not on GitHub? Your profile page on GitLab, Codeberg, Forgejo or Gitea (also self-hosted) works the same.
+So do SourceHut (`https://sr.ht/~YOUR_USERNAME`, keys from `meta.sr.ht`) and Launchpad
+(`https://launchpad.net/~YOUR_USERNAME`):
 
 ```sh
 keyanchor init --forge https://codeberg.org/YOUR_USERNAME --gen-pq ~/.ssh/id_mldsa44_ed25519
@@ -221,6 +224,18 @@ The lock lives in `~/.config/keyanchor/unlock/`, never in a repository. Signatur
 not change at all. Homebrew installs the small `keyanchor-unlock` helper this needs; other installs keep
 the passphrase prompt.
 
+**Post-quantum lock.** On macOS 26 or later the passphrase is locked with two Secure Enclave keys, ML-KEM-768
+and P-256 (lock version 2), so a quantum computer that breaks P-256 still cannot open it. Before macOS 26 the
+lock is P-256 only (version 1); there, Touch ID is a convenience, and keeping the passphrase only is the
+strongest choice. `keyanchor unlock status` shows which lock a key has. After updating to macOS 26, run
+`keyanchor unlock on` again: it moves the lock to version 2 and gives the key file a new random passphrase.
+Touch ID asks twice, and your backups stay valid.
+
+**What the prompt says.** The Touch ID prompt names what is signed and where it started, for example
+"countersign a release or file with your keyanchor post-quantum key, started from Terminal". If you did not
+start it, cancel. After each signature a notification says "keyanchor key used: … by …". macOS may list it
+under Script Editor; allow notifications there to see it. Signing works either way.
+
 ### Right-click in Finder
 
 Sign or check any file from Finder's right-click menu. In the project that holds your `.keyanchor/` folder
@@ -327,7 +342,10 @@ by today's Bitcoin block, not on its original dates.
 
 ## Show it on GitHub
 
-Add the action to your repository and every push gets a ✅/❌ check with a summary table on the run page:
+Add the action to your repository and every push gets a ✅/❌ check with a summary table on the run page.
+The guided setup (`keyanchor`) offers to write this file and the one in the next section when the
+repository's `origin` is on GitHub, pinned to the keyanchor you have installed; the menu item *GitHub
+automation* does the same later. It never replaces a file you already have without asking.
 
 ```yaml
 # .github/workflows/keyanchor.yml
@@ -338,7 +356,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.3.0
+      - uses: JustaRsearchGuy/keyanchor@v0.4.0
         # with:
         #   refs: HEAD               # also require this commit's tree to be countersigned
         #   files: dist/app.tar.gz   # or these release files
@@ -383,7 +401,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: JustaRsearchGuy/keyanchor@v0.3.0
+      - uses: JustaRsearchGuy/keyanchor@v0.4.0
         with:
           mode: upgrade
 ```
@@ -407,6 +425,78 @@ A pull request opened with the job's own token does not start other workflows, s
 above does not run on it by itself. Close and reopen the pull request to start the checks, or pass a
 personal access token or GitHub App token as `token:` instead. GitHub also pauses scheduled workflows in
 public repositories with no activity for 60 days; one click on "Enable workflow" starts them again.
+
+**Commit without a pull request** (keyanchor 0.4 or later). Set `auto-commit: true` and the run commits finished
+proofs straight onto the branch it ran on, with no pull request to merge. The workflow then needs only
+`contents: write`, which lets it change your code, so this is a choice you make, never the default:
+
+```yaml
+permissions:
+  contents: write            # commit the proofs to the branch
+...
+        with:
+          mode: upgrade
+          auto-commit: true
+```
+
+It only adds a commit on top, never force-pushes. If the branch moved during the run, nothing is committed
+and the next run tries again. A protected branch must allow GitHub Actions to push, and the job must run on a
+branch: on a tag, a single commit or a pull request it stops without committing. The output `commit` is
+the new commit. A commit pushed with the job's own token does not start other workflows either.
+
+## Automation on GitLab
+
+Signing, stamping and `keyanchor upgrade` work the same on every host. On GitLab, a scheduled job collects
+the finished Bitcoin proofs and commits them. The guided setup offers to write this `.gitlab-ci.yml` when the
+repository's `origin` is on gitlab.com or a `gitlab.` host, pinned to the keyanchor you have installed (menu:
+*GitLab automation*). It never replaces an existing `.gitlab-ci.yml` without asking; if you keep yours, copy
+the job into it.
+
+```yaml
+# .gitlab-ci.yml
+# keyanchor: collect finished Bitcoin proofs on a schedule and commit them.
+# Needs a pipeline schedule and a KEYANCHOR_TOKEN CI/CD variable; see the keyanchor guide.
+keyanchor-upgrade:
+  image: python:3.13
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - if [ -z "$CI_COMMIT_BRANCH" ]; then echo "run the pipeline schedule on a branch, not on a tag"; exit 1; fi
+    - pip install --quiet "keyanchor==0.4.0"
+    - code=0; keyanchor --dir .keyanchor upgrade || code=$?
+    - if [ "$code" != 0 ] && [ "$code" != 3 ]; then echo "upgrade did not finish (exit $code), the next run tries again"; exit 75; fi
+    - git add -A -- .keyanchor
+    - if git diff --cached --quiet; then echo "no new Bitcoin proofs"; exit 0; fi
+    - 'git -c user.name="$GITLAB_USER_NAME" -c user.email="$GITLAB_USER_EMAIL" commit -q -m "keyanchor: add Bitcoin proofs"'
+    - remote="$CI_SERVER_PROTOCOL://keyanchor:$KEYANCHOR_TOKEN@${CI_REPOSITORY_URL#*@}"
+    - if git push -o ci.skip "$remote" "HEAD:$CI_COMMIT_BRANCH"; then exit 0; fi
+    - if git fetch -q "$remote" "$CI_COMMIT_BRANCH" && [ "$(git rev-parse FETCH_HEAD)" != "$CI_COMMIT_SHA" ]; then echo "$CI_COMMIT_BRANCH moved during the run, the next run tries again"; exit 75; fi
+    - echo "cannot push to $CI_COMMIT_BRANCH; KEYANCHOR_TOKEN needs the Maintainer role and write_repository, and a protected branch must allow it"; exit 1
+  allow_failure:
+    exit_codes: [75]       # a calendar was down or the branch moved: a warning, the next run retries
+```
+
+GitLab does not let keyanchor make the schedule or the token, so the setup prints these steps:
+
+1. Settings → Access tokens: add a project access token, role Maintainer, scope `write_repository`.
+2. Settings → CI/CD → Variables: add that token as `KEYANCHOR_TOKEN`, masked.
+3. Build → Pipeline schedules → New schedule: `17 */4 * * *` (every 4 hours), your default branch.
+4. Commit `.gitlab-ci.yml` and push.
+
+The job runs only on the schedule. With nothing new it commits nothing. Its push skips the pipeline
+(`ci.skip`), so it never starts itself again. If the branch moved while it ran, the job ends as a warning and
+the next run stores the proofs.
+
+**Forgejo and Codeberg.** The Action runs on Forgejo's runner: checked with forgejo-runner 13.3 on a local
+runner (the check, and the proof job with nothing new to store), not yet on Codeberg's own runners. Three
+things differ from GitHub:
+
+- Write the Action's full address, `uses: https://github.com/JustaRsearchGuy/keyanchor@v0.4.0`. A bare
+  `JustaRsearchGuy/keyanchor@…` is looked up on the Forgejo side and not found.
+- `runs-on:` takes a label your instance's runners offer. The job needs Python 3, git, curl, make and a C
+  compiler, because the Action builds its own `ssh-keygen`.
+- To collect proofs, set `auto-commit: true`: the pull request mode uses GitHub's `gh` tool. Its push to a
+  Forgejo server is untested.
 
 ## Your own calendar server
 
@@ -597,7 +687,8 @@ Byte-level format and the full algorithm: [Specification](SPEC.md).
 | Upgrading, and `verify` for pending proofs | only `*.calendar.opentimestamps.org`, `*.calendar.eternitywall.com`, `*.calendar.catallaxy.com`, plus the calendar servers you name (same scheme, host and port) | a failing calendar is skipped, not fatal; `verify` keeps what it fetches in memory for that check, `--no-fetch` turns it off |
 | Block headers | two Esplora APIs that must agree (default blockstream.info and mempool.space; `--explorer`, repeatable) | one lying or down explorer makes a check unverifiable, never passes a false anchor; for high stakes give only an Esplora server (for example electrs) on your own node (`--explorer http://localhost:3002/api`) |
 | Offline | the block headers stored in `.keyanchor/headers/` or the bundle | `verify --offline`: proof-of-work at Bitcoin's difficulty, no network at all |
-| Published keys | `api.github.com` / `github.com`, or the `--forge` host | only with `--github`, `--forge` or `--live-github` |
+| Published keys | `api.github.com` / `github.com`, or the `--forge` host (`meta.sr.ht` for SourceHut) | only with `--github`, `--forge` or `--live-github` |
+| GitLab job | `pypi.org` | installs the pinned keyanchor in the scheduled job |
 | GitHub Action | `cdn.openbsd.org` | downloads the pinned, checksum-verified OpenSSH source |
 | Time servers (optional) | the URLs you give with `--tsa` or `KEYANCHOR_TSA` | HTTPS, or http to this computer only; the server sees the 32-byte statement address and the time; a failure only warns |
 | Time-stamp tokens | the certificates you give with `--trust-tsa` | checked by OpenSSL 3.5 or newer on your computer, no network; only ML-DSA and SLH-DSA signatures count |
