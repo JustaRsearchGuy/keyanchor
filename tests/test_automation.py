@@ -306,7 +306,7 @@ class GitlabJobTest(unittest.TestCase):
 
     def test_a_branch_that_moved_is_a_warning_and_never_overwritten(self):
         other = os.path.join(self.tmp.name, "other")
-        git(self.tmp.name, "clone", "-q", self.remote, other)
+        git(self.tmp.name, "clone", "-q", "-b", "main", self.remote, other)  # the bare remote's HEAD may name master
         git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "moved")
         git(other, "push", "-q", "origin", "main")
         moved = self.main()

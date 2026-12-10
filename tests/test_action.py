@@ -285,7 +285,7 @@ class ActionUpgradeTest(unittest.TestCase):
 
     def test_auto_commit_leaves_a_moved_branch_alone(self):
         other = os.path.join(self.tmp.name, "other")
-        self.git(self.tmp.name, "clone", "-q", self.remote, other)
+        self.git(self.tmp.name, "clone", "-q", "-b", "main", self.remote, other)  # the bare remote's HEAD may name master
         self.git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "moved")
         self.git(other, "push", "-q", "origin", "main")
         moved = self.git(self.remote, "rev-parse", "refs/heads/main")
